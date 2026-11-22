@@ -2,6 +2,7 @@ import { Check, Copy } from '@phosphor-icons/react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/cn'
+import { copyText } from '@/lib/clipboard'
 
 export function Code({
   children,
@@ -17,14 +18,13 @@ export function Code({
   const [copied, setCopied] = useState(false)
 
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(children)
-      setCopied(true)
-      toast.success('已复制')
-      setTimeout(() => setCopied(false), 1600)
-    } catch {
+    if (!(await copyText(children))) {
       toast.error('复制失败，请手动选择文本')
+      return
     }
+    setCopied(true)
+    toast.success('已复制')
+    setTimeout(() => setCopied(false), 1600)
   }
 
   return (

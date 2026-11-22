@@ -20,7 +20,8 @@ import { SelectionBar } from '@/components/ui/selection-bar'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/cn'
-import { formatTime } from '@/lib/format'
+import { copyText } from '@/lib/clipboard'
+import { formatTime, publicKeyLine } from '@/lib/format'
 import { staggerContainer, staggerItem } from '@/lib/motion'
 
 type KeyFormValues = {
@@ -85,15 +86,15 @@ export function KeysPage() {
   }
 
   const copyPublicKey = async (key: SSHKey) => {
-    try {
-      await navigator.clipboard.writeText(key.public_key)
-      // 图标就地变勾比只弹 toast 更贴近操作发生的位置
-      setCopiedId(key.id)
-      setTimeout(() => setCopiedId((current) => (current === key.id ? null : current)), 1600)
-      toast.success('公钥已复制')
-    } catch {
-      toast.error('复制失败，请手动选择文本')
+    // 复制的是完整 authorized_keys 行（含 ssh-ed25519 前缀），否则贴进主机或 Git 平台不能用
+    if (!(await copyText(publicKeyLine(key.public_key)))) {
+      toast.error('复制失败，公钥已可就地选中，请手动选择文本')
+      return
     }
+    // 图标就地变勾比只弹 toast 更贴近操作发生的位置
+    setCopiedId(key.id)
+    setTimeout(() => setCopiedId((current) => (current === key.id ? null : current)), 1600)
+    toast.success('公钥已复制')
   }
 
   return (
@@ -123,10 +124,11 @@ export function KeysPage() {
           animate="visible"
         >
           {keys.data.map((key) => {
-            // 公钥首段是算法标识，单独成行后剩下的 base64 才是真正需要核对的材料
-            const spaceAt = key.public_key.indexOf(' ')
-            const algorithm = spaceAt > 0 ? key.public_key.slice(0, spaceAt) : 'ssh-key'
-            const material = spaceAt > 0 ? key.public_key.slice(spaceAt + 1) : key.public_key
+            // 公钥按完整行拆成「算法标识 + base64」，前缀着色区分；展示与复制共用同一份文本
+            const line = publicKeyLine(key.public_key)
+            const spaceAt = line.indexOf(' ')
+            const algorithm = spaceAt > 0 ? line.slice(0, spaceAt) : 'ssh-ed25519'
+            const material = spaceAt > 0 ? line.slice(spaceAt + 1) : line
             const usage = usageOf(key.id)
             return (
               <motion.div key={key.id} variants={staggerItem}>
@@ -172,10 +174,11 @@ export function KeysPage() {
                     </Button>
                   </div>
                   <div className="relative mt-3 grow rounded-[8px] bg-surface-2 p-3 pr-11">
-                    <p className="font-mono text-[11px] text-muted">{algorithm}</p>
-                    {/* select-all：单击即可整段选中，长 base64 手动拖选很痛苦 */}
-                    <p className="mt-1 line-clamp-2 leading-[1.7] font-mono text-[12px] break-all text-text select-all">
-                      {material}
+                    {/* select-all：单击即可整段选中。算法前缀与 base64 同处一行，
+                        手动复制也直接得到能粘进 authorized_keys 的完整条目 */}
+                    <p className="line-clamp-3 leading-[1.7] font-mono text-[12px] break-all select-all">
+                      <span className="text-muted">{algorithm}</span>
+                      <span className="text-text"> {material}</span>
                     </p>
                     <Button
                       variant="ghost"

@@ -23,6 +23,7 @@ import { SelectionBar } from '@/components/ui/selection-bar'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/cn'
+import { copyText } from '@/lib/clipboard'
 import { formatTime } from '@/lib/format'
 
 type TokenFormValues = {
@@ -39,27 +40,6 @@ const defaultValues: TokenFormValues = {
   manage_hosts: false,
   host_ids: [],
   disabled_tools: [],
-}
-
-/**
- * 明文只在创建响应里出现一次，复制失败等于令牌作废，所以这里逐级降级：
- * clipboard API（非 https 部署时根本不存在）→ execCommand → 选中文本让用户自己按快捷键。
- */
-function copyByExecCommand(text: string) {
-  const ta = document.createElement('textarea')
-  ta.value = text
-  ta.setAttribute('readonly', '')
-  ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0'
-  document.body.append(ta)
-  ta.select()
-  let ok = false
-  try {
-    ok = document.execCommand('copy')
-  } catch {
-    ok = false
-  }
-  ta.remove()
-  return ok
 }
 
 /**
@@ -303,14 +283,11 @@ export function TokensPage() {
 
   const copyPlainToken = async () => {
     if (!plainToken) return
-    try {
-      await navigator.clipboard.writeText(plainToken)
-    } catch {
-      if (!copyByExecCommand(plainToken)) {
-        selectPlainToken()
-        toast.error('无法访问剪贴板，已选中明文，请按 Ctrl/⌘ + C 复制')
-        return
-      }
+    // 明文只在创建响应里出现一次，复制失败等于令牌作废，失败时选中文本让用户手动按快捷键
+    if (!(await copyText(plainToken))) {
+      selectPlainToken()
+      toast.error('无法访问剪贴板，已选中明文，请按 Ctrl/⌘ + C 复制')
+      return
     }
     setCopied(true)
     toast.success('令牌已复制')

@@ -15,3 +15,14 @@ export function formatPct(v: number | null | undefined, digits = 1) {
   if (v == null || Number.isNaN(v)) return '—'
   return `${v.toFixed(digits)}%`
 }
+
+/**
+ * 公钥统一整理成一行 authorized_keys 条目：去掉 MarshalAuthorizedKey 带的换行，
+ * 缺算法前缀时补 ssh-ed25519。粘贴进 authorized_keys 或 Git 平台时前缀不能少，
+ * 所以复制与展示都用这个结果，避免"看着有前缀、复制出来只有 base64"。
+ */
+export function publicKeyLine(publicKey: string): string {
+  const line = publicKey.trim()
+  if (!line) return line
+  return /^(ssh-|ecdsa-|sk-)/.test(line) ? line : `ssh-ed25519 ${line}`
+}
