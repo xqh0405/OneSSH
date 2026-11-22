@@ -2,7 +2,6 @@ package webapi
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
 	"database/sql"
@@ -27,6 +26,8 @@ import (
 	"onessh/internal/files"
 	"onessh/internal/hostmanager"
 	"onessh/internal/jobs"
+	"onessh/internal/keygen"
+	"onessh/internal/keyrotate"
 	"onessh/internal/memoryx"
 	"onessh/internal/monitor"
 	"onessh/internal/sshpool"
@@ -45,10 +46,11 @@ type API struct {
 	Monitor *monitor.Manager
 	Memory  *memoryx.Engine
 	Events  *events.Bus
+	Rotator *keyrotate.Rotator
 }
 
-func NewAPI(st *store.Store, box *cryptox.Box, pool *sshpool.Pool, hosts *hostmanager.Manager, exec *execx.Runner, files *files.Manager, jobs *jobs.Manager, mon *monitor.Manager, memory *memoryx.Engine, bus *events.Bus) *API {
-	return &API{Store: st, Box: box, Pool: pool, Hosts: hosts, Exec: exec, Files: files, Jobs: jobs, Monitor: mon, Memory: memory, Events: bus}
+func NewAPI(st *store.Store, box *cryptox.Box, pool *sshpool.Pool, hosts *hostmanager.Manager, exec *execx.Runner, files *files.Manager, jobs *jobs.Manager, mon *monitor.Manager, memory *memoryx.Engine, bus *events.Bus, rotator *keyrotate.Rotator) *API {
+	return &API{Store: st, Box: box, Pool: pool, Hosts: hosts, Exec: exec, Files: files, Jobs: jobs, Monitor: mon, Memory: memory, Events: bus, Rotator: rotator}
 }
 func (a *API) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -57,6 +59,8 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("PUT /hosts/{id}", a.host)
 	mux.HandleFunc("DELETE /hosts/{id}", a.host)
 	mux.HandleFunc("POST /hosts/{id}/test", a.hostTest)
+	mux.HandleFunc("POST /hosts/{id}/rotate-key", a.hostRotateKey)
+	mux.HandleFunc("GET /hosts/{id}/rotations", a.hostRotations)
 	mux.HandleFunc("POST /hosts/{id}/reset-fingerprint", a.resetFingerprint)
 	mux.HandleFunc("POST /hosts/{id}/archive", a.hostArchive)
 	mux.HandleFunc("POST /hosts/{id}/unarchive", a.hostArchive)
@@ -181,6 +185,89 @@ func (a *API) hostTest(w http.ResponseWriter, r *http.Request) {
 	}
 	jsonOut(w, 200, result)
 }
+
+// hostRotateKey 执行密钥轮换。失败时也返回完整的步骤清单，前端才能显示卡在哪一步、远端是否已回滚。
+func (a *API) hostRotateKey(w http.ResponseWriter, r *http.Request) {
+	id, err := parseID(r, "id")
+	if err != nil {
+		apiError(w, http.StatusBadRequest, err)
+		return
+	}
+	var in keyrotate.Request
+	if err = json.NewDecoder(r.Body).Decode(&in); err != nil {
+		apiError(w, http.StatusBadRequest, err)
+		return
+	}
+	if a.Rotator == nil {
+		apiError(w, http.StatusServiceUnavailable, errors.New("密钥轮换不可用"))
+		return
+	}
+	result, err := a.Rotator.Rotate(r.Context(), id, in)
+	if err != nil {
+		status := http.StatusInternalServerError
+		var re *keyrotate.Error
+		if errors.As(err, &re) {
+			status = re.Status
+		}
+		jsonOut(w, status, map[string]any{
+			"error":       err.Error(),
+			"host":        result.Host,
+			"new_key":     result.NewKey,
+			"steps":       nonNilSteps(result.Steps),
+			"rolled_back": result.RolledBack,
+			"warnings":    nonNilStrings(result.Warnings),
+		})
+		return
+	}
+	jsonOut(w, http.StatusOK, result)
+}
+
+// hostRotations 返回主机的轮换历史，归档主机同样可查。
+func (a *API) hostRotations(w http.ResponseWriter, r *http.Request) {
+	id, err := parseID(r, "id")
+	if err != nil {
+		apiError(w, http.StatusBadRequest, err)
+		return
+	}
+	limit := 20
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		limit, err = strconv.Atoi(raw)
+		if err != nil || limit <= 0 {
+			apiError(w, http.StatusBadRequest, errors.New("limit 必须是正整数"))
+			return
+		}
+	}
+	if a.Rotator == nil {
+		apiError(w, http.StatusServiceUnavailable, errors.New("密钥轮换不可用"))
+		return
+	}
+	list, err := a.Rotator.List(r.Context(), id, limit)
+	if err != nil {
+		status := http.StatusInternalServerError
+		var re *keyrotate.Error
+		if errors.As(err, &re) {
+			status = re.Status
+		}
+		apiError(w, status, err)
+		return
+	}
+	jsonOut(w, http.StatusOK, list)
+}
+
+func nonNilSteps(steps []store.KeyRotationStep) []store.KeyRotationStep {
+	if steps == nil {
+		return []store.KeyRotationStep{}
+	}
+	return steps
+}
+
+func nonNilStrings(values []string) []string {
+	if values == nil {
+		return []string{}
+	}
+	return values
+}
+
 func (a *API) resetFingerprint(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r, "id")
 	if err != nil {
@@ -240,23 +327,13 @@ func (a *API) keys(w http.ResponseWriter, r *http.Request) {
 	var public string
 	switch in.Mode {
 	case "generate":
-		pub, priv, err := ed25519.GenerateKey(rand.Reader)
+		pair, err := keygen.Ed25519(in.Name)
 		if err != nil {
 			apiError(w, 500, err)
 			return
 		}
-		block, err := ssh.MarshalPrivateKey(priv, in.Name)
-		if err != nil {
-			apiError(w, 500, err)
-			return
-		}
-		private = pem.EncodeToMemory(block)
-		sshPub, err := ssh.NewPublicKey(pub)
-		if err != nil {
-			apiError(w, 500, err)
-			return
-		}
-		public = string(ssh.MarshalAuthorizedKey(sshPub))
+		private = pair.PrivatePEM
+		public = pair.PublicKey
 	case "import":
 		var err error
 		private, public, err = importPrivateKey([]byte(in.PrivateKey), []byte(in.Passphrase), in.Name)

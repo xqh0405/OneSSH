@@ -207,6 +207,20 @@ func (m *Manager) Edit(ctx context.Context, host, file string, edits []Edit, exp
 	}
 	return EditResult{WriteResult: wr, Diff: diff}, nil
 }
+
+// Chmod 设置远端文件或目录权限。轮换写 authorized_keys 后用它把 ~/.ssh 收紧到 0700。
+func (m *Manager) Chmod(ctx context.Context, host, file string, mode os.FileMode) error {
+	c, err := m.Clients.Get(ctx, host)
+	if err != nil {
+		return err
+	}
+	file, err = resolvePath(c, file)
+	if err != nil {
+		return err
+	}
+	return c.Chmod(file, mode)
+}
+
 func (m *Manager) List(ctx context.Context, host, dir string) ([]Entry, error) {
 	c, err := m.Clients.Get(ctx, host)
 	if err != nil {

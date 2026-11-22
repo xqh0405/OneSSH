@@ -15,6 +15,7 @@ import {
 } from '@/api/queries'
 import type { Host, HostPayload } from '@/api/types'
 import { HostConnection } from '@/components/host-connection'
+import { RotateKeyDialog, RotationHistoryDialog } from '@/components/host-key-rotate'
 import { ConfirmDialog } from '@/components/ui/alert-dialog'
 import { Badge, Dot } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -167,6 +168,8 @@ export function HostsPage() {
   const [editing, setEditing] = useState<Host>()
   const [testingId, setTestingId] = useState<number>()
   const [confirm, setConfirm] = useState<ConfirmState>(null)
+  const [rotateHost, setRotateHost] = useState<Host | null>(null)
+  const [historyHost, setHistoryHost] = useState<Host | null>(null)
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const monitorId = useId()
   const save = useSaveHost(editing?.id)
@@ -296,6 +299,14 @@ export function HostsPage() {
         <DropdownMenuItem onSelect={() => setConfirm({ kind: 'reset', host })}>
           重置指纹
         </DropdownMenuItem>
+        <DropdownMenuItem
+          // 轮换需要先能用当前密钥登录目标机；密码主机与已归档主机都不满足
+          disabled={host.auth_type !== 'key' || host.archived}
+          onSelect={() => setRotateHost(host)}
+        >
+          {host.auth_type === 'key' ? '轮换密钥' : '轮换密钥（仅密钥认证）'}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => setHistoryHost(host)}>轮换历史</DropdownMenuItem>
         {host.archived ? (
           // 取消归档只是恢复原状，不需要二次确认
           <DropdownMenuItem onSelect={() => unarchiveHost.mutate(host.id)}>取消归档</DropdownMenuItem>
@@ -814,6 +825,27 @@ export function HostsPage() {
           删除
         </Button>
       </SelectionBar>
+
+      {rotateHost && (
+        <RotateKeyDialog
+          host={rotateHost}
+          keys={keys.data ?? []}
+          open
+          onOpenChange={(open) => {
+            if (!open) setRotateHost(null)
+          }}
+        />
+      )}
+
+      {historyHost && (
+        <RotationHistoryDialog
+          host={historyHost}
+          open
+          onOpenChange={(open) => {
+            if (!open) setHistoryHost(null)
+          }}
+        />
+      )}
 
       <ConfirmDialog
         open={confirm !== null}

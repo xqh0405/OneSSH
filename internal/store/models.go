@@ -224,3 +224,27 @@ type MemoryBankStat struct {
 	Embedded    int64         `json:"embedded"`
 	LastWritten sql.NullInt64 `json:"-"`
 }
+
+// KeyRotationStep 是轮换过程中的一步结果，API 返回与历史存档共用同一结构。
+type KeyRotationStep struct {
+	Name   string `json:"name"`
+	OK     bool   `json:"ok"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// KeyRotation 是一次主机密钥轮换的历史记录。主机名与密钥名都是当时的快照，
+// 主机改名、密钥删除后历史仍然可读。
+type KeyRotation struct {
+	ID         int64             `json:"id"`
+	HostID     int64             `json:"host_id"`
+	HostName   string            `json:"host_name"`
+	OldKeyID   *int64            `json:"old_key_id"`
+	OldKeyName *string           `json:"old_key_name"`
+	NewKeyID   int64             `json:"new_key_id"`
+	NewKeyName string            `json:"new_key_name"`
+	OK         bool              `json:"ok"`
+	Steps      []KeyRotationStep `json:"steps"`
+	Error      string            `json:"error,omitempty"`
+	Warnings   []string          `json:"warnings"`
+	CreatedAt  int64             `json:"created_at"`
+}

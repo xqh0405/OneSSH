@@ -11,6 +11,7 @@ import (
 	"onessh/internal/cryptox"
 	"onessh/internal/events"
 	"onessh/internal/hostmanager"
+	"onessh/internal/keyrotate"
 	"onessh/internal/mcpserver"
 	"onessh/internal/memoryx"
 	"onessh/internal/oauthserver"
@@ -60,7 +61,8 @@ func main() {
 	})
 	defer mcpService.Close()
 	adminAuth := webapi.NewAdminAuth(cfg.AdminPassword, cfg.MasterKey)
-	adminAPI := webapi.NewAPI(st, box, pool, hosts, mcpService.Exec, mcpService.Files, mcpService.Jobs, mcpService.Monitor, memEngine, bus)
+	rotator := keyrotate.New(st, box, pool, mcpService.Files, mcpService.Exec)
+	adminAPI := webapi.NewAPI(st, box, pool, hosts, mcpService.Exec, mcpService.Files, mcpService.Jobs, mcpService.Monitor, memEngine, bus, rotator)
 
 	mux := http.NewServeMux()
 	mux.Handle("POST /api/v1/login", http.HandlerFunc(adminAuth.Login))

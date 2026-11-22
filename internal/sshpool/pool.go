@@ -117,24 +117,26 @@ func (p *Pool) dial(ctx context.Context, h store.Host, via []string) (*ssh.Clien
 	default:
 		return nil, fmt.Errorf("不支持的认证类型 %q", h.AuthType)
 	}
-	callback := func(hostname string, remote net.Addr, key ssh.PublicKey) error {
-		fp := ssh.FingerprintSHA256(key)
-		if !h.HostKeyFP.Valid || h.HostKeyFP.String == "" {
-			if err := p.store.UpdateHostFingerprint(ctx, h.ID, &fp); err != nil {
-				return fmt.Errorf("记录主机指纹: %w", err)
-			}
-			return nil
-		}
-		if h.HostKeyFP.String != fp {
-			return fmt.Errorf("SSH 主机指纹变更，需管理员重置（期望 %s，收到 %s）", h.HostKeyFP.String, fp)
-		}
-		return nil
+	return p.dialWith(ctx, h, via, auths, authCallback)
+}
+
+// DialWithSigner 用指定密钥建一条不进入连接池的一次性连接，供密钥轮换验证使用。
+// 跳板链与主机指纹校验与普通连接一致；调用方负责关闭返回的连接。
+func (p *Pool) DialWithSigner(ctx context.Context, hostName string, signer ssh.Signer) (*ssh.Client, error) {
+	h, err := p.store.GetHostByName(ctx, hostName)
+	if err != nil {
+		return nil, fmt.Errorf("unknown host: %s", hostName)
 	}
+	return p.dialWith(ctx, h, nil, []ssh.AuthMethod{ssh.PublicKeys(signer)}, nil)
+}
+
+// dialWith 是实际建连逻辑：认证方式由调用方给出，跳板与主机指纹校验在这里统一处理。
+func (p *Pool) dialWith(ctx context.Context, h store.Host, via []string, auths []ssh.AuthMethod, authCallback ssh.ClientAuthCallback) (*ssh.Client, error) {
 	config := &ssh.ClientConfig{
 		User:            h.Username,
 		Auth:            auths,
 		AuthCallback:    authCallback,
-		HostKeyCallback: callback,
+		HostKeyCallback: p.hostKeyCallback(ctx, h),
 		Timeout:         sshConnectTimeout,
 	}
 	addr := net.JoinHostPort(h.Addr, strconv.Itoa(h.Port))
@@ -167,6 +169,23 @@ func (p *Pool) dial(ctx context.Context, h store.Host, via []string) (*ssh.Clien
 		return nil, fmt.Errorf("SSH 握手 %s: %w", nameAddr(h), err)
 	}
 	return client, nil
+}
+
+// hostKeyCallback 首次连接固定主机指纹，之后严格比对，指纹变化必须管理员重置。
+func (p *Pool) hostKeyCallback(ctx context.Context, h store.Host) ssh.HostKeyCallback {
+	return func(hostname string, remote net.Addr, key ssh.PublicKey) error {
+		fp := ssh.FingerprintSHA256(key)
+		if !h.HostKeyFP.Valid || h.HostKeyFP.String == "" {
+			if err := p.store.UpdateHostFingerprint(ctx, h.ID, &fp); err != nil {
+				return fmt.Errorf("记录主机指纹: %w", err)
+			}
+			return nil
+		}
+		if h.HostKeyFP.String != fp {
+			return fmt.Errorf("SSH 主机指纹变更，需管理员重置（期望 %s，收到 %s）", h.HostKeyFP.String, fp)
+		}
+		return nil
+	}
 }
 
 // ClientConfig.Timeout 只限制 TCP 建连；NewClientConn 需要独立的握手期限与取消处理。

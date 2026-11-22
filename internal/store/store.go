@@ -58,6 +58,9 @@ var migration0014 string
 //go:embed migrations/0015_host_archive.sql
 var migration0015 string
 
+//go:embed migrations/0016_key_rotations.sql
+var migration0016 string
+
 type Store struct {
 	DB      *sql.DB
 	writeMu sync.Mutex
@@ -145,6 +148,7 @@ func migrate(db *sql.DB) error {
 		{version: 13, sql: migration0013},
 		{version: 14, sql: migration0014},
 		{version: 15, sql: migration0015},
+		{version: 16, sql: migration0016},
 	} {
 		if err := applyMigration(db, m); err != nil {
 			return fmt.Errorf("版本 %d: %w", m.version, err)

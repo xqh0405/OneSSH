@@ -1,18 +1,24 @@
-export type ApiError = Error & { status: number }
+export type ApiError = Error & {
+  status: number
+  /** 失败响应体；轮换这类接口在错误里也返回步骤清单，调用方需要读它 */
+  body?: unknown
+}
 
 /** 401 广播：AuthGuard 监听后跳转登录页 */
 export const UNAUTHORIZED_EVENT = 'onessh:unauthorized'
 
 async function responseError(response: Response): Promise<ApiError> {
   let message = response.statusText
+  let body: unknown
   try {
-    const body = await response.json()
-    message = body.error || message
+    body = await response.json()
+    message = (body as { error?: string })?.error || message
   } catch {
     /* 非 JSON 错误体，保留 statusText */
   }
   const error = new Error(message) as ApiError
   error.status = response.status
+  if (body !== undefined) error.body = body
   if (response.status === 401) window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT))
   return error
 }

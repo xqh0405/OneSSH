@@ -26,6 +26,43 @@ export type SSHKey = {
   created_at: number
 }
 
+/** 轮换过程中的一步；失败时 detail 给出原因 */
+export type KeyRotationStep = {
+  name: string
+  ok: boolean
+  detail?: string
+}
+
+/** 一次密钥轮换的历史记录，主机名与密钥名都是当时的快照 */
+export type KeyRotation = {
+  id: number
+  host_id: number
+  host_name: string
+  old_key_id: number | null
+  old_key_name: string | null
+  new_key_id: number
+  new_key_name: string
+  ok: boolean
+  steps: KeyRotationStep[]
+  error?: string
+  warnings: string[]
+  created_at: number
+}
+
+export type RotateKeyPayload = {
+  key_id?: number
+  generate?: boolean
+  remove_old?: boolean
+}
+
+export type RotateKeyResult = {
+  host: Host
+  new_key: { id: number; name: string }
+  steps: KeyRotationStep[]
+  rolled_back: boolean
+  warnings: string[]
+}
+
 export type Token = {
   id: number
   name: string

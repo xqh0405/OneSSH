@@ -16,9 +16,12 @@ import type {
   HostPayload,
   JobStatus,
   KeyPayload,
+  KeyRotation,
   MemoryBankStat,
   MemoryRow,
   Metric,
+  RotateKeyPayload,
+  RotateKeyResult,
   SSHKey,
   Token,
   TokenPayload,
@@ -276,6 +279,30 @@ export const useUnarchiveHost = () =>
 /** 测试连接不改数据，失败提示由 toast.promise 承担，故不走统一 onError */
 export const useTestHost = () =>
   useMutation({ mutationFn: (id: number) => post<{ output?: string }>(`/hosts/${id}/test`, {}) })
+
+/**
+ * 轮换会同时改动主机与密钥列表（生成新钥时），且失败响应里带步骤清单要展示给用户，
+ * 所以不走统一 toast，由弹窗自己处理成功与失败。
+ */
+export const useRotateHostKey = () => {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, payload }: { id: number; payload: RotateKeyPayload }) =>
+      post<RotateKeyResult>(`/hosts/${id}/rotate-key`, payload),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.hosts })
+      void qc.invalidateQueries({ queryKey: queryKeys.keys })
+    },
+  })
+}
+
+/** 轮换历史：只在对应的弹窗打开时请求 */
+export const useHostRotations = (hostId: number | null) =>
+  useQuery({
+    queryKey: ['hosts', hostId, 'rotations'] as const,
+    queryFn: () => api<KeyRotation[]>(`/hosts/${hostId}/rotations?limit=20`),
+    enabled: hostId !== null,
+  })
 
 /* ── 密钥 / 令牌 / 任务 ─────────────────────────────────────────── */
 

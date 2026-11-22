@@ -83,6 +83,24 @@ func (s *Store) UpdateHost(ctx context.Context, h Host) error {
 	_, err := s.DB.ExecContext(ctx, `UPDATE hosts SET name=?,addr=?,port=?,username=?,auth_type=?,key_id=?,password_enc=?,jump_host_id=?,monitor_enabled=?,tags=? WHERE id=?`, h.Name, h.Addr, h.Port, h.Username, h.AuthType, nullInt(h.KeyID), h.PasswordEnc, nullInt(h.JumpHostID), boolInt(h.MonitorEnabled), hostTagsJSON(h.Tags), h.ID)
 	return err
 }
+
+// UpdateHostKeyID 只改密钥引用这一列。轮换时若整行重写，会和别处的主机编辑互相覆盖。
+func (s *Store) UpdateHostKeyID(ctx context.Context, id, keyID int64) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	res, err := s.DB.ExecContext(ctx, `UPDATE hosts SET key_id=? WHERE id=?`, keyID, id)
+	if err != nil {
+		return err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
 func (s *Store) DeleteHost(ctx context.Context, id int64) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
