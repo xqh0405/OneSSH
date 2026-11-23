@@ -37,6 +37,7 @@ import { Label } from '@/components/ui/label'
 import { MultiSelect } from '@/components/ui/multi-select'
 import { PageHeader } from '@/components/ui/page-header'
 import { PageTransition } from '@/components/ui/page-transition'
+import { Pagination } from '@/components/ui/pagination'
 import { Select } from '@/components/ui/select'
 import { SelectionBar } from '@/components/ui/selection-bar'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -196,6 +197,9 @@ export function HostsPage() {
   const [filterMonitor, setFilterMonitor] = useState<'all' | 'on' | 'off'>('all')
   // 归档主机默认隐藏：它们已退出日常运维，混在列表里只会稀释注意力
   const [filterArchived, setFilterArchived] = useState<'active' | 'archived' | 'all'>('active')
+  // 分页也在前端做：接口一次性返回全量，翻页只是切当前过滤结果的一片，不发请求
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(10)
   const tagFilterId = useId()
   const authFilterId = useId()
   const monitorFilterId = useId()
@@ -225,9 +229,34 @@ export function HostsPage() {
     })
   }, [hosts.data, query, filterTags, filterAuth, filterMonitor, filterArchived])
 
+  /** 过滤结果一变，旧页码就失去意义：回到第一页，而不是停在一个可能已不存在的页上 */
+  useEffect(() => {
+    setPage(1)
+  }, [query, filterTags, filterAuth, filterMonitor, filterArchived])
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize))
+  // 删掉最后一页的主机、或把每页条数调大后，页码可能越界；渲染先钳住，再把状态收回合法区间
+  const currentPage = Math.min(page, totalPages)
+  useEffect(() => {
+    setPage((prev) => Math.min(prev, totalPages))
+  }, [totalPages])
+
+  /** 换每页条数后行数与总页数都变了，回到第一页比停在原来那一页更好理解 */
+  const changePageSize = (size: number) => {
+    setPageSize(size)
+    setPage(1)
+  }
+
+  /** 当前页要渲染的那一片，桌面表格与移动卡片共用 */
+  const pageRows = useMemo(
+    () => filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize),
+    [filtered, currentPage, pageSize],
+  )
+
   /**
-   * 过滤条把主机移出视野后，它就不该继续留在选中态里：批量删除只作用于当前看得见的选择，
+   * 过滤条把主机移出视野后，它就不该继续留在选中态里：批量删除只作用于仍符合当前条件的主机，
    * 否则改一次筛选就可能删掉一台根本不在列表里的主机。
+   * 跨页勾选是有效的——选中集按过滤结果收敛，与当前停在哪一页无关。
    */
   useEffect(() => {
     setSelected((prev) => {
@@ -506,12 +535,23 @@ export function HostsPage() {
       <Card className="hidden md:block">
         <DataTable
           columns={columns}
-          rows={filtered}
+          rows={pageRows}
           rowKey={(host) => host.id}
           loading={hosts.isLoading}
           empty={narrowedToNothing ? noMatchState : emptyState}
           selection={{ selected, onChange: setSelected }}
         />
+        {/* 不足一页时不占地方：多数部署只有几台主机，页脚只在真的翻得动时出现 */}
+        {filtered.length > pageSize && (
+          <Pagination
+            page={currentPage}
+            pageSize={pageSize}
+            total={filtered.length}
+            unit="台"
+            onPageChange={setPage}
+            onPageSizeChange={changePageSize}
+          />
+        )}
       </Card>
 
       <div className="space-y-3 md:hidden">
@@ -524,7 +564,7 @@ export function HostsPage() {
             </Card>
           ))
         ) : filtered.length ? (
-          filtered.map((host) => (
+          pageRows.map((host) => (
             <Card
               key={host.id}
               className={cn('min-w-0 p-4', selected.has(host.id) && 'border-accent')}
@@ -586,6 +626,21 @@ export function HostsPage() {
           <Card className="p-4">{narrowedToNothing ? noMatchState : emptyState}</Card>
         )}
       </div>
+
+      {/* 窄屏没有表脚可用，翻页单独成一块；条数与桌面端共享同一份状态 */}
+      {filtered.length > pageSize && (
+        <Card className="mt-3 md:hidden">
+          <Pagination
+            page={currentPage}
+            pageSize={pageSize}
+            total={filtered.length}
+            unit="台"
+            className="border-t-0"
+            onPageChange={setPage}
+            onPageSizeChange={changePageSize}
+          />
+        </Card>
+      )}
 
       <Dialog
         open={dialogOpen}
