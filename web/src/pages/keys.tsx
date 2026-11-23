@@ -3,7 +3,7 @@ import { Controller, useForm } from 'react-hook-form'
 import { Check, Copy, Key, Plus, Trash } from '@phosphor-icons/react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { toast } from 'sonner'
-import { useCreateKey, useDeleteKey, useDeleteKeys, useHosts, useKeys } from '@/api/queries'
+import { useCreateKey, useDeleteKey, useDeleteKeys, useHosts, useKeyPrivateKey, useKeys } from '@/api/queries'
 import type { KeyPayload, SSHKey } from '@/api/types'
 import { ConfirmDialog } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
@@ -44,9 +44,11 @@ export function KeysPage() {
   const createKey = useCreateKey()
   const deleteKey = useDeleteKey()
   const deleteKeys = useDeleteKeys()
+  const revealPrivateKey = useKeyPrivateKey()
   const reduceMotion = useReducedMotion()
   const [createOpen, setCreateOpen] = useState(false)
   const [deleting, setDeleting] = useState<SSHKey | null>(null)
+  const [revealing, setRevealing] = useState<SSHKey | null>(null)
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [batchDeleting, setBatchDeleting] = useState(false)
   const [copiedId, setCopiedId] = useState<number | null>(null)
@@ -162,16 +164,28 @@ export function KeysPage() {
                         </p>
                       </div>
                     </div>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="-mt-1 -mr-1 shrink-0 text-muted hover:bg-danger/10 hover:text-danger"
-                      aria-label={`删除密钥 ${key.name}`}
-                      title="删除密钥"
-                      onClick={() => setDeleting(key)}
-                    >
-                      <Trash size={16} />
-                    </Button>
+                    <div className="-mt-1 -mr-1 flex shrink-0 items-start gap-1">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="text-muted hover:bg-surface-2 hover:text-accent"
+                        aria-label={`复制私钥 ${key.name}`}
+                        title="复制私钥"
+                        onClick={() => setRevealing(key)}
+                      >
+                        <Key size={16} />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="text-muted hover:bg-danger/10 hover:text-danger"
+                        aria-label={`删除密钥 ${key.name}`}
+                        title="删除密钥"
+                        onClick={() => setDeleting(key)}
+                      >
+                        <Trash size={16} />
+                      </Button>
+                    </div>
                   </div>
                   <div className="relative mt-3 grow rounded-[8px] bg-surface-2 p-3 pr-11">
                     {/* select-all：单击即可整段选中。算法前缀与 base64 同处一行，
@@ -323,6 +337,27 @@ export function KeysPage() {
           删除
         </Button>
       </SelectionBar>
+
+      <ConfirmDialog
+        open={revealing !== null}
+        onOpenChange={(open) => !open && setRevealing(null)}
+        title="复制私钥？"
+        description={`${revealing?.name ?? ''} 的私钥会以明文返回并写入剪贴板。请确认当前环境可信，用完及时清理剪贴板，不要粘贴到聊天记录或工单里。`}
+        confirmText="复制私钥"
+        onConfirm={async () => {
+          if (!revealing) return
+          try {
+            const result = await revealPrivateKey.mutateAsync(revealing.id)
+            if (await copyText(result.private_key)) {
+              toast.success('私钥已复制到剪贴板')
+            } else {
+              toast.error('复制失败，请重试')
+            }
+          } catch (error) {
+            toast.error((error as Error).message)
+          }
+        }}
+      />
 
       <ConfirmDialog
         open={deleting !== null}

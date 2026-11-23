@@ -11,6 +11,7 @@ import (
 	"crypto/rsa"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -119,4 +120,67 @@ func TestImportPrivateKeyWithPassphrase(t *testing.T) {
 			t.Fatalf("未加密私钥附带口令导入失败: %d %s", w.Code, w.Body.String())
 		}
 	})
+}
+
+func TestKeyPrivateKeyReturnsUsablePEM(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	box, err := cryptox.New(bytes.Repeat([]byte{9}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := sshpool.New(st, box)
+	defer pool.Close()
+	api := NewAPI(st, box, pool, hostmanager.New(st, box, pool), nil, nil, nil, nil, memoryx.New(st, memoryx.EmbeddingConfig{}), nil, nil).Handler()
+	post := func(path string, body any) *httptest.ResponseRecorder {
+		var raw []byte
+		if body != nil {
+			raw, _ = json.Marshal(body)
+		}
+		r := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(raw))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		api.ServeHTTP(w, r)
+		return w
+	}
+
+	created := post("/keys", keyInput{Name: "copy-me", Mode: "generate"})
+	if created.Code != http.StatusCreated {
+		t.Fatalf("创建密钥: %d %s", created.Code, created.Body.String())
+	}
+	var key struct {
+		ID        int64  `json:"id"`
+		PublicKey string `json:"public_key"`
+	}
+	if err = json.Unmarshal(created.Body.Bytes(), &key); err != nil {
+		t.Fatal(err)
+	}
+
+	w := post(fmt.Sprintf("/keys/%d/private-key", key.ID), nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("取私钥: %d %s", w.Code, w.Body.String())
+	}
+	var out struct {
+		PrivateKey string `json:"private_key"`
+	}
+	if err = json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.ParsePrivateKey([]byte(out.PrivateKey))
+	if err != nil {
+		t.Fatalf("返回的私钥无法解析: %v", err)
+	}
+	// 返回的私钥必须与列表里的公钥是同一把：注释可能不同，只比算法与 base64 主体
+	want := strings.Fields(strings.TrimSpace(key.PublicKey))
+	got := strings.Fields(string(ssh.MarshalAuthorizedKey(signer.PublicKey())))
+	if len(want) < 2 || len(got) < 2 || want[0] != got[0] || want[1] != got[1] {
+		t.Fatalf("私钥公钥 = %v，期望 %v", got, want)
+	}
+
+	if w = post("/keys/9999/private-key", nil); w.Code != http.StatusNotFound {
+		t.Fatalf("不存在的密钥状态码 = %d，期望 404", w.Code)
+	}
 }

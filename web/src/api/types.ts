@@ -26,6 +26,11 @@ export type SSHKey = {
   created_at: number
 }
 
+/** 私钥明文只在这条响应里出现一次，调用方写完剪贴板即丢弃 */
+export type KeyPrivateKey = {
+  private_key: string
+}
+
 /** 轮换过程中的一步；失败时 detail 给出原因 */
 export type KeyRotationStep = {
   name: string

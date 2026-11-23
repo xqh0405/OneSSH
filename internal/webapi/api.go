@@ -66,6 +66,7 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("POST /hosts/{id}/unarchive", a.hostArchive)
 	mux.HandleFunc("GET /keys", a.keys)
 	mux.HandleFunc("POST /keys", a.keys)
+	mux.HandleFunc("POST /keys/{id}/private-key", a.keyPrivate)
 	mux.HandleFunc("DELETE /keys/{id}", a.key)
 	mux.HandleFunc("GET /tokens", a.tokens)
 	mux.HandleFunc("POST /tokens", a.tokens)
@@ -397,6 +398,39 @@ func importPrivateKey(pemBytes, passphrase []byte, comment string) ([]byte, stri
 	clear(block.Bytes)
 	return plain, string(ssh.MarshalAuthorizedKey(signer.PublicKey())), nil
 }
+
+// keyPrivate 返回一次解密的私钥明文，供管理员复制到别处使用。
+// 用 POST 而不是 GET：这是一次取明文的动作，不该被当成可缓存的资源；
+// 明文只在本次响应里出现，不写日志、不落审计参数。
+func (a *API) keyPrivate(w http.ResponseWriter, r *http.Request) {
+	id, err := parseID(r, "id")
+	if err != nil {
+		apiError(w, http.StatusBadRequest, err)
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		apiError(w, http.StatusMethodNotAllowed, errors.New("请使用 POST"))
+		return
+	}
+	k, err := a.Store.GetKey(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			apiError(w, http.StatusNotFound, errors.New("密钥不存在"))
+			return
+		}
+		apiError(w, http.StatusInternalServerError, err)
+		return
+	}
+	plain, err := a.Box.Open(k.PrivateKeyEnc)
+	if err != nil {
+		apiError(w, http.StatusInternalServerError, fmt.Errorf("解密私钥: %w", err))
+		return
+	}
+	defer clear(plain)
+	jsonOut(w, http.StatusOK, map[string]string{"private_key": string(plain)})
+}
+
 func (a *API) key(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r, "id")
 	if err != nil {

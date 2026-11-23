@@ -16,6 +16,7 @@ import type {
   HostPayload,
   JobStatus,
   KeyPayload,
+  KeyPrivateKey,
   KeyRotation,
   MemoryBankStat,
   MemoryRow,
@@ -308,6 +309,13 @@ export const useHostRotations = (hostId: number | null) =>
 
 export const useCreateKey = () =>
   useInvalidatingMutation<KeyPayload, SSHKey>((v) => post<SSHKey>('/keys', v), queryKeys.keys, '密钥已创建')
+
+/** 取私钥明文：只在确认弹窗里按需调用，不缓存、不自动重试 */
+export const useKeyPrivateKey = () =>
+  useMutation({
+    mutationFn: (id: number) => post<KeyPrivateKey>(`/keys/${id}/private-key`, {}),
+    retry: false,
+  })
 
 export const useDeleteKey = () =>
   useInvalidatingMutation<number, void>((id) => del(`/keys/${id}`), queryKeys.keys, '密钥已删除')
