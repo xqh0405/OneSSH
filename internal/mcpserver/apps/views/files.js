@@ -629,4 +629,38 @@
       body: ui.stack.apply(null, body)
     });
   });
+
+  /* ------------------------------------------------------------------ *
+   * upload_ticket
+   * ------------------------------------------------------------------ */
+
+  OneSSH.view("upload_ticket", function (data, ctx) {
+    var args = argsOf(ctx);
+    var host = strOf(args.host);
+    var path = strOf(args.path);
+    var url = strOf(data.url);
+    var command = strOf(data.command);
+    var seconds = numOf(data.expires_in);
+
+    /* 三条指标是互不重复的事实：给哪台机器、能活多久、路径由谁决定。
+       地址与命令都进 kv，因为复制才是这张卡的主要动作。 */
+    var body = [ui.metrics([
+      { label: t("主机", "Host"), value: host || null },
+      { label: t("有效期", "Valid for"), value: seconds === null ? null : t(seconds + " 秒", seconds + "s") },
+      { label: t("目标路径", "Target path"), value: path || t("上传时决定", "chosen at upload") }
+    ])];
+
+    var rows = [];
+    if (url) rows.push(pathRow(t("上传地址", "Upload URL"), url));
+    if (command) rows.push(pathRow(t("curl 命令", "curl command"), command));
+    if (rows.length > 0) body.push(ui.kv(rows));
+    if (strOf(data.note)) body.push(ui.note(strOf(data.note), "warn"));
+
+    return ui.card({
+      kicker: "UPLOAD",
+      title: t("上传票据", "Upload ticket"),
+      subtitle: host || null,
+      body: ui.stack.apply(null, body)
+    });
+  });
 })();

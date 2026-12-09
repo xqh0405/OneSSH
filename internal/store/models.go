@@ -194,6 +194,27 @@ type Memory struct {
 	EmbeddingModel sql.NullString `json:"-"`
 }
 
+// Script 是网关侧保存的运维脚本：按 name 唯一，内容由 MCP 的 script_run 通过 stdin 执行。
+// 正文与记忆一样明文存放，因此禁止在脚本里写不可轮换的明文密码。
+type Script struct {
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Content     string `json:"content"`
+	CreatedAt   int64  `json:"created_at"`
+	UpdatedAt   int64  `json:"updated_at"`
+}
+
+// ScriptSummary 是列表用的轻量视图：不带正文，避免 script_list 把整个脚本库一次塞给模型。
+type ScriptSummary struct {
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Bytes       int64  `json:"bytes"`
+	CreatedAt   int64  `json:"created_at"`
+	UpdatedAt   int64  `json:"updated_at"`
+}
+
 type MemoryWithRank struct {
 	Memory
 	Rank float64

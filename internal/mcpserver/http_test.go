@@ -191,6 +191,7 @@ func TestHandlerUsesModernStatelessTransport(t *testing.T) {
 	required := []string{
 		"hosts_list", "manage_hosts", "job_start", "output_read", "file_edit", "exec_many",
 		"memory_recall", "memory_remember", "memory_update", "memory_forget",
+		"script_run", "script_list",
 		"不得保存密码", "不得替代现场",
 	}
 	for _, keyword := range required {

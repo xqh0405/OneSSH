@@ -19,6 +19,14 @@ import (
 
 func newTestServer(t *testing.T, opts Options) *Server {
 	t.Helper()
+	server, _, _ := newTestServerDeps(t, opts)
+	return server
+}
+
+// newTestServerDeps 额外把 store 与 box 交给调用方：集成测试要自己建主机、加密密码，
+// 这两样正是 newTestServer 内部构造后就丢掉的依赖。
+func newTestServerDeps(t *testing.T, opts Options) (*Server, *store.Store, *cryptox.Box) {
+	t.Helper()
 	dir := t.TempDir()
 	st, err := store.Open(dir)
 	if err != nil {
@@ -36,7 +44,7 @@ func newTestServer(t *testing.T, opts Options) *Server {
 	}
 	server := New(st, pool, events.New(), hostmanager.New(st, box, pool), memoryx.New(st, memoryx.EmbeddingConfig{}), opts)
 	t.Cleanup(server.Close)
-	return server
+	return server, st, box
 }
 
 func connectClient(t *testing.T, ctx context.Context, server *Server) *mcp.ClientSession {
@@ -135,6 +143,30 @@ func TestToolGroupsCoverEveryRegisteredTool(t *testing.T) {
 	}
 	for tool, group := range grouped {
 		t.Fatalf("工具组 %s 声明了未注册的工具 %s", group, tool)
+	}
+}
+
+// 脚本库是会被真正执行的持久资产，必须能被单独关掉：工具、提示词与卡片一起消失。
+func TestDisablingScriptsGroupHidesToolsAndInstructions(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	server := newTestServer(t, Options{MCPApps: true, DisabledTools: toolgroups.Disabled{toolgroups.Scripts: true}})
+	session := connectClient(t, ctx, server)
+
+	for _, name := range listToolNames(t, ctx, session) {
+		if strings.HasPrefix(name, "script_") {
+			t.Fatalf("脚本工具仍暴露: %s", name)
+		}
+	}
+	instructions := session.InitializeResult().Instructions
+	if strings.Contains(instructions, "script_") || strings.Contains(instructions, "脚本库") {
+		t.Fatalf("提示词仍提到脚本库: %s", instructions)
+	}
+	// 只关脚本库，执行与文件工具必须原样保留
+	for _, keyword := range []string{"exec", "file_edit", "file_write"} {
+		if !strings.Contains(instructions, keyword) {
+			t.Fatalf("提示词缺少 %q", keyword)
+		}
 	}
 }
 

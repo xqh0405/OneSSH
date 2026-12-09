@@ -38,6 +38,9 @@ func serverInstructions(disabled toolgroups.Disabled) string {
 	if on(toolgroups.Memory) {
 		opening += "，并在跨会话的记忆库里积累运维知识"
 	}
+	if on(toolgroups.Scripts) {
+		opening += "，并把常用运维脚本存进脚本库复用"
+	}
 	sections = append(sections, opening+"。")
 
 	if on(toolgroups.Hosts) {
@@ -79,6 +82,10 @@ func serverInstructions(disabled toolgroups.Disabled) string {
 		sections = append(sections, "【执行】"+strings.Join(running, ""))
 	}
 
+	if on(toolgroups.Files) {
+		sections = append(sections, "【大文件上传】file_write 的 content 与 exec 的 stdin 都由你自己写出，内容要经过上下文，所以只适合几 MB 以内的文本；安装包、镜像、备份这类大文件改用 upload_ticket 拿一次性地址，再用你自己的 shell 执行返回的 command，没有可执行环境时就把 command 原样交给用户。票据默认 15 分钟有效、一次性、只对指定主机生效，path 写进票据后上传时不能再改到别处；传输失败可以用同一个 URL 重试，成功后作废。上传返回 bytes 与 sha256，可和本地 sha256sum 对照。")
+	}
+
 	var care []string
 	if on(toolgroups.Exec) || on(toolgroups.Files) {
 		care = append(care, "删除、覆盖、重启服务、改防火墙这类破坏性操作前，先读取现状确认目标正确。")
@@ -92,6 +99,16 @@ func serverInstructions(disabled toolgroups.Disabled) string {
 		care = append(care, "所有工具调用都会写入网关审计日志。")
 	}
 	sections = append(sections, "【修改远程状态要谨慎】"+strings.Join(care, ""))
+
+	if on(toolgroups.Scripts) {
+		// 这一段在 exec 被禁用时仍然存在，所以不能点名 exec 组里的工具（session_env 等）：
+		// 提示词里出现一个未注册的工具名，模型会反复调用它并把失败当成权限问题。
+		lib := "【脚本库】巡检、备份、清理这类会反复用到的运维脚本，用 script_save 存进网关脚本库（按名字覆盖，写之前先 script_list 确认名字），以后用 script_run 一句话执行，不必每次重写全文。script_run 会替换脚本里的 {{参数}} 占位并把正文通过 stdin 执行，解释器按 shebang 推断、没有 shebang 用 bash。params 的值原样插入脚本，脚本里需要引号的地方自己加；脚本库明文存储，params 也会随调用参数进入审计，所以两者都不要写不可轮换的密码或私钥，敏感值改用运行时从受控来源读取（环境变量或凭据文件）。"
+		if on(toolgroups.Exec) {
+			lib += "只跑一次、内容和参数都很短的命令，直接用 exec 的 stdin 喂给 bash -s 更省事。"
+		}
+		sections = append(sections, lib)
+	}
 
 	if on(toolgroups.Memory) {
 		sections = append(sections,

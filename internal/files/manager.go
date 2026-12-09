@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -35,8 +36,12 @@ type ReadResult struct {
 	TotalLines int    `json:"total_lines"`
 }
 type WriteResult struct {
-	SHA256    string `json:"sha256"`
-	Bytes     int64  `json:"bytes"`
+	SHA256 string `json:"sha256"`
+	Bytes  int64  `json:"bytes"`
+	// Created 只对 Append 有意义：true 表示这次追加把文件建了出来。
+	Created bool `json:"created,omitempty"`
+	// Appended 表示这是一次追加；此时 SHA256 是本次追加内容的摘要，不是全文摘要。
+	Appended  bool   `json:"appended,omitempty"`
 	NonAtomic bool   `json:"non_atomic,omitempty"`
 	Warning   string `json:"warning,omitempty"`
 }
@@ -182,6 +187,146 @@ func (m *Manager) Write(ctx context.Context, host, file string, data []byte, mod
 	}
 	return out, nil
 }
+
+// WriteStream 与 Write 语义一致（同目录临时文件 + rename 覆盖），区别是内容从 src 流式读入：
+// 大文件上传不该在网关内存里整块落地。SHA-256 边拷贝边算，返回的仍是全文摘要。
+func (m *Manager) WriteStream(ctx context.Context, host, file string, src io.Reader, mode os.FileMode) (WriteResult, error) {
+	c, err := m.Clients.Get(ctx, host)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	file, err = resolvePath(c, file)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	if err = c.MkdirAll(path.Dir(file)); err != nil {
+		return WriteResult{}, err
+	}
+	tmp := file + ".onessh-tmp-" + randomSuffix()
+	f, err := c.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	sum := sha256.New()
+	n, copyErr := io.Copy(io.MultiWriter(f, sum), src)
+	closeErr := f.Close()
+	if copyErr != nil {
+		c.Remove(tmp)
+		return WriteResult{}, copyErr
+	}
+	if closeErr != nil {
+		c.Remove(tmp)
+		return WriteResult{}, closeErr
+	}
+	if err = c.Chmod(tmp, mode); err != nil {
+		c.Remove(tmp)
+		return WriteResult{}, err
+	}
+	nonAtomic := false
+	if err = c.Rename(tmp, file); err != nil {
+		nonAtomic = true
+		_ = c.Remove(file)
+		if err = c.Rename(tmp, file); err != nil {
+			c.Remove(tmp)
+			return WriteResult{}, err
+		}
+	}
+	out := WriteResult{SHA256: hex.EncodeToString(sum.Sum(nil)), Bytes: n, NonAtomic: nonAtomic}
+	if nonAtomic {
+		out.Warning = "目标服务器不支持覆盖 rename，已使用非原子回退"
+	}
+	return out, nil
+}
+
+// fileMode 读取目标文件当前权限，供「改写但保留权限」的调用方使用。
+// 取不到就报错而不是猜一个值：猜 0644 会让文件被静默改权限，正是这次要修的 bug。
+func (m *Manager) fileMode(ctx context.Context, host, file string) (os.FileMode, error) {
+	c, err := m.Clients.Get(ctx, host)
+	if err != nil {
+		return 0, err
+	}
+	resolved, err := resolvePath(c, file)
+	if err != nil {
+		return 0, err
+	}
+	info, err := c.Stat(resolved)
+	if err != nil {
+		return 0, err
+	}
+	return info.Mode().Perm(), nil
+}
+
+// HomeDir 返回远端登录用户的家目录。
+func (m *Manager) HomeDir(ctx context.Context, host string) (string, error) {
+	c, err := m.Clients.Get(ctx, host)
+	if err != nil {
+		return "", err
+	}
+	return c.Getwd()
+}
+
+// ResolveHome 把 ~ 与 ~/... 展开成绝对路径，其余原样返回。
+// exec 的 commandScript 用单引号包裹 cwd（cd '~' 不会展开），所以调用方必须在
+// 交出去之前把家目录前缀换成绝对路径，否则脚本会静默回落到 $HOME。
+func (m *Manager) ResolveHome(ctx context.Context, host, path string) (string, error) {
+	if path != "~" && !strings.HasPrefix(path, "~/") {
+		return path, nil
+	}
+	home, err := m.HomeDir(ctx, host)
+	if err != nil {
+		return "", err
+	}
+	if path == "~" {
+		return home, nil
+	}
+	return home + strings.TrimPrefix(path, "~"), nil
+}
+
+// Append 追加写入文件末尾，用于分段写长脚本、续写文本类文件。
+//
+// 与 Write 的区别是这里不能走「临时文件 + rename」：追加语义本身就是对同一个 inode
+// 逐块写，中断会留下半截内容。需要可回滚时先 file_read 备份，或用 file_edit 精确替换。
+// 已存在的文件不改权限；只有新建时才按 mode 收紧，避免追加顺手改掉 0755 / 0600。
+func (m *Manager) Append(ctx context.Context, host, file string, data []byte, mode os.FileMode) (WriteResult, error) {
+	c, err := m.Clients.Get(ctx, host)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	file, err = resolvePath(c, file)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	if err = c.MkdirAll(path.Dir(file)); err != nil {
+		return WriteResult{}, err
+	}
+	_, statErr := c.Stat(file)
+	missing := false
+	if statErr != nil {
+		// sftp 客户端把 SSH_FX_NO_SUCH_FILE 归一化成 os.ErrNotExist；只有这一种算「新建」，
+		// 其它 Stat 错误继续往下写会对已有文件误 Chmod。
+		if !errors.Is(statErr, os.ErrNotExist) {
+			return WriteResult{}, statErr
+		}
+		missing = true
+	}
+	f, err := c.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_APPEND)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	n, copyErr := io.Copy(f, bytes.NewReader(data))
+	closeErr := f.Close()
+	if copyErr != nil || closeErr != nil {
+		return WriteResult{}, errors.Join(copyErr, closeErr)
+	}
+	if missing {
+		if err = c.Chmod(file, mode); err != nil {
+			return WriteResult{}, err
+		}
+	}
+	sum := sha256.Sum256(data)
+	return WriteResult{SHA256: hex.EncodeToString(sum[:]), Bytes: n, Created: missing, Appended: true}, nil
+}
+
 func (m *Manager) Edit(ctx context.Context, host, file string, edits []Edit, expected string) (EditResult, error) {
 	data, err := m.RawRead(ctx, host, file, maxFile)
 	if err != nil {
@@ -201,7 +346,13 @@ func (m *Manager) Edit(ctx context.Context, host, file string, edits []Edit, exp
 		updated = strings.Replace(updated, e.OldText, e.NewText, 1)
 	}
 	diff, _ := difflib.GetUnifiedDiffString(difflib.UnifiedDiff{A: difflib.SplitLines(string(data)), B: difflib.SplitLines(updated), FromFile: file, ToFile: file, Context: 3})
-	wr, err := m.Write(ctx, host, file, []byte(updated), 0o644)
+	// 写回时保留原文件权限：Write 会按传入 mode 重建，硬编码 0644 会把可执行脚本的
+	// 执行位和 0600 私钥的私有性一起抹掉。
+	mode, err := m.fileMode(ctx, host, file)
+	if err != nil {
+		return EditResult{}, fmt.Errorf("读取原文件权限失败（未写入，避免把权限改成 0644）：%w", err)
+	}
+	wr, err := m.Write(ctx, host, file, []byte(updated), mode)
 	if err != nil {
 		return EditResult{}, err
 	}

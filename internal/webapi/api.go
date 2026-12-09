@@ -13,7 +13,9 @@ import (
 	"io"
 	"log"
 	"mime"
+	"mime/multipart"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -84,6 +86,11 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /memories", a.memories)
 	mux.HandleFunc("GET /memories/stats", a.memoryStats)
 	mux.HandleFunc("DELETE /memories/{id}", a.memory)
+	mux.HandleFunc("GET /scripts", a.scripts)
+	mux.HandleFunc("POST /scripts", a.scripts)
+	mux.HandleFunc("GET /scripts/{id}", a.script)
+	mux.HandleFunc("PUT /scripts/{id}", a.script)
+	mux.HandleFunc("DELETE /scripts/{id}", a.script)
 	mux.HandleFunc("GET /metrics/{hostID}", a.metrics)
 	mux.HandleFunc("GET /sftp/{hostID}/list", a.sftpList)
 	mux.HandleFunc("HEAD /sftp/{hostID}/download", a.sftpDownload)
@@ -696,6 +703,31 @@ func (a *API) hostNameByID(ctx context.Context, raw string) (string, error) {
 	h, err := a.Store.GetHost(ctx, id)
 	return h.Name, err
 }
+
+// hostNameByIDOrName 解析上传端点的主机段：先按 id 查，查不到再当主机名用。
+// Agent 手里只有 hosts_list 返回的名字、没有数据库 id，所以上传两种写法都收。
+// 归档主机一律拒绝——它已经不对任何令牌可见，不该成为上传的目标。
+func (a *API) hostNameByIDOrName(ctx context.Context, raw string) (string, error) {
+	var (
+		h   store.Host
+		err error
+	)
+	if id, parseErr := strconv.ParseInt(raw, 10, 64); parseErr == nil {
+		// 纯数字也可能是主机名（比如叫 "3" 的主机），按 id 查不到再回落到名字。
+		if h, err = a.Store.GetHost(ctx, id); err != nil {
+			h, err = a.Store.GetHostByName(ctx, raw)
+		}
+	} else {
+		h, err = a.Store.GetHostByName(ctx, raw)
+	}
+	if err != nil {
+		return "", fmt.Errorf("未知主机: %s", raw)
+	}
+	if h.ArchivedAt.Valid {
+		return "", fmt.Errorf("主机已归档: %s", h.Name)
+	}
+	return h.Name, nil
+}
 func (a *API) sftpList(w http.ResponseWriter, r *http.Request) {
 	name, err := a.hostNameByID(r.Context(), r.PathValue("hostID"))
 	if err != nil {
@@ -735,37 +767,216 @@ func (a *API) sftpDownload(w http.ResponseWriter, r *http.Request) {
 		log.Printf("SFTP 下载 %s 中断: %v", p, err)
 	}
 }
+
+// maxUploadBytes 是单个上传请求体的上限。流式落盘之后，这一项只拦误用与恶意请求，
+// 真正能传多大由目标主机的磁盘决定。
+const maxUploadBytes = 64 << 30
+
+// maxPathField 是 multipart 里 path 字段的长度上限：目标路径是普通系统路径，
+// 再长只可能是构造出来的请求，截断反而会写到意料之外的位置。
+const maxPathField = 4096
+
 func (a *API) sftpUpload(w http.ResponseWriter, r *http.Request) {
-	name, err := a.hostNameByID(r.Context(), r.PathValue("hostID"))
+	name, err := a.hostNameByIDOrName(r.Context(), r.PathValue("hostID"))
 	if err != nil {
 		apiError(w, 404, err)
 		return
 	}
-	if err = r.ParseMultipartForm(100 << 20); err != nil {
-		apiError(w, 400, err)
-		return
+	// 用 MCP 令牌上传时先过两道：该令牌是否绑定了这台主机、是否禁用了文件工具组。
+	if p, ok := TokenFromRequest(r); ok {
+		if err = p.CheckUpload(name); err != nil {
+			apiError(w, 403, err)
+			return
+		}
 	}
-	f, h, err := r.FormFile("file")
+	out, status, err := a.streamUpload(w, r, name, r.URL.Query().Get("path"))
 	if err != nil {
-		apiError(w, 400, err)
-		return
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, 100<<20+1))
-	if err != nil || len(data) > 100<<20 {
-		apiError(w, 400, fmt.Errorf("上传文件过大或读取失败"))
-		return
-	}
-	p := r.FormValue("path")
-	if strings.HasSuffix(p, "/") || p == "" {
-		p += h.Filename
-	}
-	out, err := a.Files.Write(r.Context(), name, p, data, 0o644)
-	if err != nil {
-		apiError(w, 502, err)
+		apiError(w, status, err)
 		return
 	}
 	jsonOut(w, 201, out)
+}
+
+// TicketUpload 处理票据上传：URL 本身就是凭据，不需要管理员会话，也不需要 Bearer。
+// 票据进函数时已被原子占用；写失败会把票据放回去，Agent 可以用同一张票重试。
+// 这个端点在 /api/v1 之外单独挂载，所以它不经过 AdminAuth。
+func (a *API) TicketUpload(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	hash := store.TokenHash(r.PathValue("ticket"))
+	ticket, err := a.Store.ConsumeUploadTicket(ctx, hash, time.Now().Unix())
+	if err != nil {
+		apiError(w, http.StatusGone, err)
+		return
+	}
+	consumed := true
+	defer func() {
+		if consumed {
+			_ = a.Store.ReleaseUploadTicket(ctx, hash)
+		}
+	}()
+	// 票据是签发时的授权快照，但签发它的令牌可能在这 15 分钟里被删或过期。
+	// 撤销令牌的人预期的是「立刻失效」，所以这里再确认一次令牌还在。
+	token, err := a.Store.GetToken(ctx, ticket.TokenID)
+	if err != nil {
+		apiError(w, http.StatusGone, store.ErrUploadTicketInvalid)
+		return
+	}
+	if token.ExpiresAt.Valid && token.ExpiresAt.Int64 <= time.Now().Unix() {
+		apiError(w, http.StatusGone, store.ErrUploadTicketInvalid)
+		return
+	}
+	host, err := a.Store.GetHost(ctx, ticket.HostID)
+	if err != nil {
+		apiError(w, http.StatusGone, store.ErrUploadTicketInvalid)
+		return
+	}
+	if host.ArchivedAt.Valid {
+		apiError(w, http.StatusGone, fmt.Errorf("主机已归档: %s", host.Name))
+		return
+	}
+	// 票据写死了路径就以票据为准：拿着票据的一方不能再用 query 把目标挪到别处。
+	target := ticket.Path
+	if target == "" {
+		target = r.URL.Query().Get("path")
+	}
+	out, status, err := a.streamUpload(w, r, host.Name, target)
+	if err != nil {
+		apiError(w, status, err)
+		return
+	}
+	consumed = false
+	_ = a.Store.RecordUploadTicketResult(ctx, hash, out.Bytes, out.SHA256)
+	if a.Events != nil {
+		a.Events.Publish("upload", map[string]any{
+			"host":   host.Name,
+			"bytes":  out.Bytes,
+			"sha256": out.SHA256,
+			"ticket": ticket.ID,
+		})
+	}
+	jsonOut(w, 201, out)
+}
+
+// streamUpload 是上传的公共实现：把 multipart 的 file 字段流式推进目标主机，
+// 全程不把内容读进内存。target 非空时不再接受表单里的 path。
+// 返回的 status 只在 err 非空时有意义，调用方据此选择响应码。
+func (a *API) streamUpload(w http.ResponseWriter, r *http.Request, hostName, target string) (files.WriteResult, int, error) {
+	var out files.WriteResult
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
+	mr, err := r.MultipartReader()
+	if err != nil {
+		return out, http.StatusBadRequest, err
+	}
+	tooLarge := func(err error) bool {
+		var limit *http.MaxBytesError
+		return errors.As(err, &limit)
+	}
+	tooLargeErr := func() error { return fmt.Errorf("上传超过 %d 字节上限", int64(maxUploadBytes)) }
+	var (
+		uploaded bool
+		filename string
+		spool    *os.File
+	)
+	defer func() {
+		if spool != nil {
+			spool.Close()
+			os.Remove(spool.Name())
+		}
+	}()
+	for {
+		part, partErr := mr.NextPart()
+		if errors.Is(partErr, io.EOF) {
+			break
+		}
+		if partErr != nil {
+			if tooLarge(partErr) {
+				return out, http.StatusRequestEntityTooLarge, tooLargeErr()
+			}
+			return out, http.StatusBadRequest, partErr
+		}
+		switch part.FormName() {
+		case "path":
+			value, readErr := io.ReadAll(io.LimitReader(part, maxPathField+1))
+			if readErr != nil {
+				return out, http.StatusBadRequest, readErr
+			}
+			if len(value) > maxPathField {
+				return out, http.StatusBadRequest, fmt.Errorf("path 字段超过 %d 字节", maxPathField)
+			}
+			if target == "" {
+				target = string(value)
+			}
+		case "file":
+			if part.FileName() == "" {
+				return out, http.StatusBadRequest, fmt.Errorf("缺少上传文件名")
+			}
+			// 只取第一个 file 字段（与 ParseMultipartForm 的语义一致）。直写分支已经落盘、
+			// 无法回滚，所以后来的 file 一律读完丢弃，而不是先写一半再报错。
+			if filename != "" {
+				_, _ = io.Copy(io.Discard, part)
+				continue
+			}
+			filename = part.FileName()
+			if target != "" {
+				out, err = a.Files.WriteStream(r.Context(), hostName, uploadTarget(target, filename), part, 0o644)
+				if err != nil {
+					if tooLarge(err) {
+						return out, http.StatusRequestEntityTooLarge, tooLargeErr()
+					}
+					return out, http.StatusBadGateway, err
+				}
+				uploaded = true
+				// 把剩余 part 读完：客户端可能还在发数据，提前返回会让它收到连接被重置。
+				drainMultipart(mr)
+				continue
+			}
+			spool, err = os.CreateTemp("", "onessh-upload-*")
+			if err != nil {
+				return out, http.StatusInternalServerError, err
+			}
+			if _, err = io.Copy(spool, part); err != nil {
+				if tooLarge(err) {
+					return out, http.StatusRequestEntityTooLarge, tooLargeErr()
+				}
+				return out, http.StatusBadRequest, err
+			}
+		default:
+			_, _ = io.Copy(io.Discard, part)
+		}
+	}
+	if !uploaded {
+		if spool == nil {
+			return out, http.StatusBadRequest, fmt.Errorf("缺少 file 字段")
+		}
+		if _, err = spool.Seek(0, io.SeekStart); err != nil {
+			return out, http.StatusInternalServerError, err
+		}
+		out, err = a.Files.WriteStream(r.Context(), hostName, uploadTarget(target, filename), spool, 0o644)
+		if err != nil {
+			return out, http.StatusBadGateway, err
+		}
+	}
+	return out, 0, nil
+}
+
+// uploadTarget 与改造前保持一致：path 为空或以 / 结尾时，把上传文件名接在后面。
+func uploadTarget(dir, filename string) string {
+	if dir == "" || strings.HasSuffix(dir, "/") {
+		return dir + filename
+	}
+	return dir
+}
+
+// drainMultipart 把剩下的 part 读空丢弃。直写分支已经拿到完整文件，
+// 但客户端可能还在发包，handler 提前返回会让它看到连接被重置。
+func drainMultipart(mr *multipart.Reader) {
+	for {
+		part, err := mr.NextPart()
+		if err != nil {
+			return
+		}
+		_, _ = io.Copy(io.Discard, part)
+	}
 }
 func (a *API) sse(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)

@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"regexp"
 	"strings"
@@ -18,6 +19,9 @@ type ExecInput struct {
 	TimeoutS int    `json:"timeout_s,omitempty" jsonschema:"超时秒数，默认 60，上限 600；超时返回 timeout=true 且远端命令被中断"`
 	MaxLines int    `json:"max_lines,omitempty" jsonschema:"output 返回的最大行数，默认 200；超出部分只在 artifact 中"`
 	Tail     bool   `json:"tail,omitempty" jsonschema:"true 返回末尾若干行，默认返回开头若干行"`
+	// Stdin 走 SSH 数据通道，而不是拼进 command 字符串：脚本里的引号、$、反斜杠都原样送达。
+	Stdin         string `json:"stdin,omitempty" jsonschema:"可选：写入命令标准输入的内容，远端用 bash -s / sh -s / python3 - / cat > 文件 接收，上限 4MiB。用它执行脚本或上传文本，不必再拼 heredoc"`
+	StdinEncoding string `json:"stdin_encoding,omitempty" jsonschema:"stdin 的编码：plain（默认）或 base64；传二进制、压缩包、证书时用 base64，允许带换行"`
 }
 type ExecOutput struct {
 	RunID string `json:"run_id"`
@@ -66,6 +70,7 @@ func (s *Server) registerExec(runner *execx.Runner) {
 		Description: "在一台授权主机上同步执行 shell 命令，返回 stdout、stderr、合并后的 output、退出码与执行后的工作目录。" +
 			"工作目录按 host+session 持久保存：这次 cd 到哪里，同一 session 的下次 exec 就从哪里开始；环境变量用 session_env 维护。" +
 			"适合秒级到分钟级的命令，超过 timeout_s（默认 60、上限 600）会中断并返回 timeout=true，长任务改用 job_start。" +
+			"要执行一段脚本时用 stdin 喂给 bash -s（或 python3 -），要传文件用 stdin + cat > 目标路径；stdin 走数据通道，脚本里的引号、$、反斜杠不会被 shell 二次解释，比 heredoc 可靠。stdin_encoding=base64 可传二进制。" +
 			"输出超过 max_lines 或 256KiB 时 truncated=true 并给出 artifact_id，用 output_read 翻页或过滤，不要重跑命令加 head/tail。" +
 			"读写文件、搜索、跨主机复制请优先用 file_read/file_write/file_edit/file_list/grep/find/file_transfer，它们比在 exec 里拼命令更不容易出错。",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), IdempotentHint: false, OpenWorldHint: new(true)},
@@ -76,6 +81,10 @@ func (s *Server) registerExec(runner *execx.Runner) {
 		}
 		if strings.TrimSpace(in.Command) == "" {
 			return errorResult("command 不能为空"), ExecOutput{}, nil
+		}
+		stdin, err := decodeStdin(in.Stdin, in.StdinEncoding)
+		if err != nil {
+			return errorResult(err.Error()), ExecOutput{}, nil
 		}
 		p, _ := FromContext(ctx)
 		label := in.Session
@@ -111,7 +120,7 @@ func (s *Server) registerExec(runner *execx.Runner) {
 		publisher := newCommandOutputPublisher(s, run)
 		res, err := runner.Run(ctx, client, in.Command, state.Cwd, state.Env, execx.Options{
 			Timeout: time.Duration(timeout) * time.Second, MaxLines: max, Tail: in.Tail,
-			CaptureID: run.ID, OnOutput: publisher.Publish,
+			CaptureID: run.ID, OnOutput: publisher.Publish, Stdin: stdin,
 		})
 		publisher.Finish()
 		if finishErr := s.finishCommandRun(ctx, run, res, err); finishErr != nil {
@@ -182,4 +191,39 @@ func (s *Server) sessionEnv(ctx context.Context, _ *mcp.CallToolRequest, in Sess
 		return nil, SessionEnvOutput{}, err
 	}
 	return nil, SessionEnvOutput{Env: state.Env}, nil
+}
+
+// maxStdin 与 file_read 的上限对齐：再大就不该走 MCP 参数，应该分块或走 file_transfer。
+const maxStdin = 4 << 20
+
+// decodeStdin 把工具入参里的 stdin 还原成字节。base64 允许夹带换行——模型分行写长串
+// 很常见，因为一个看不见的 \n 而整体解码失败没有意义，所以先剔除全部空白。
+func decodeStdin(content, encoding string) ([]byte, error) {
+	if content == "" {
+		return nil, nil
+	}
+	var data []byte
+	switch strings.ToLower(strings.TrimSpace(encoding)) {
+	case "", "plain":
+		data = []byte(content)
+	case "base64":
+		cleaned := strings.Map(func(r rune) rune {
+			switch r {
+			case '\n', '\r', ' ', '\t':
+				return -1
+			}
+			return r
+		}, content)
+		decoded, err := base64.StdEncoding.DecodeString(cleaned)
+		if err != nil {
+			return nil, fmt.Errorf("stdin 不是合法的 base64: %w", err)
+		}
+		data = decoded
+	default:
+		return nil, fmt.Errorf("stdin_encoding 只支持 plain 或 base64")
+	}
+	if len(data) > maxStdin {
+		return nil, fmt.Errorf("stdin 超过 %d 字节上限", maxStdin)
+	}
+	return data, nil
 }

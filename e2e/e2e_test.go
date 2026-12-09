@@ -5,12 +5,16 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
+	neturl "net/url"
 	"os"
 	"strings"
 	"testing"
@@ -229,6 +233,175 @@ func TestEndToEnd(t *testing.T) {
 	tokenA := request[tokenView](t, admin, http.MethodPost, base+"/api/v1/tokens", map[string]any{"name": "all", "all_hosts": true})
 	tokenB := request[tokenView](t, admin, http.MethodPost, base+"/api/v1/tokens", map[string]any{"name": "ssh1-only", "all_hosts": false, "host_ids": []int64{ssh1.ID}})
 	managerToken := request[tokenView](t, admin, http.MethodPost, base+"/api/v1/tokens", map[string]any{"name": "host-manager", "all_hosts": false, "manage_hosts": true, "host_ids": []int64{ssh1.ID}})
+	t.Run("api token can only stream-upload files", func(t *testing.T) {
+		// 大文件走 HTTP 上传：内容不进模型上下文，所以体量只受磁盘限制。
+		// 8MiB 刻意超过 MCP 的 4MiB stdin 上限，用来区分这两条通道。
+		payload := make([]byte, 8<<20)
+		for i := range payload {
+			payload[i] = byte(i * 31 % 251)
+		}
+		want := sha256.Sum256(payload)
+		multipartBody := func(withPathField bool, target string) (*bytes.Buffer, string) {
+			var buf bytes.Buffer
+			mw := multipart.NewWriter(&buf)
+			fw, err := mw.CreateFormFile("file", "upload.bin")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = io.Copy(fw, bytes.NewReader(payload)); err != nil {
+				t.Fatal(err)
+			}
+			if withPathField {
+				// 老前端的顺序：file 在前、path 在后，服务端只能先暂存再推远端。
+				if err = mw.WriteField("path", target); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err = mw.Close(); err != nil {
+				t.Fatal(err)
+			}
+			return &buf, mw.FormDataContentType()
+		}
+		upload := func(target string, pathInQuery bool) (int, []byte) {
+			body, contentType := multipartBody(!pathInQuery, target)
+			// 用主机名而不是数据库 id：Agent 从 hosts_list 拿到的就是名字。
+			endpoint := fmt.Sprintf("%s/api/v1/sftp/%s/upload", base, ssh1.Name)
+			if pathInQuery {
+				endpoint += "?path=" + neturl.QueryEscape(target)
+			}
+			req, err := http.NewRequest(http.MethodPost, endpoint, body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Content-Type", contentType)
+			req.Header.Set("Authorization", "Bearer "+tokenA.Token)
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			raw, _ := io.ReadAll(res.Body)
+			return res.StatusCode, raw
+		}
+		download := func(target string) []byte {
+			res, err := admin.Get(fmt.Sprintf("%s/api/v1/sftp/%d/download?path=%s", base, ssh1.ID, neturl.QueryEscape(target)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			if res.StatusCode != http.StatusOK {
+				raw, _ := io.ReadAll(res.Body)
+				t.Fatalf("下载 %s 返回 %d: %s", target, res.StatusCode, raw)
+			}
+			raw, err := io.ReadAll(res.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return raw
+		}
+		for _, test := range []struct {
+			name        string
+			target      string
+			pathInQuery bool
+		}{
+			{name: "path 走 query 直接流式", target: "~/onessh-e2e/query.bin", pathInQuery: true},
+			{name: "path 走表单字段兼容老前端", target: "~/onessh-e2e/form.bin", pathInQuery: false},
+		} {
+			t.Run(test.name, func(t *testing.T) {
+				status, raw := upload(test.target, test.pathInQuery)
+				if status != http.StatusCreated {
+					t.Fatalf("上传返回 %d: %s", status, raw)
+				}
+				var out struct {
+					Bytes  int64  `json:"bytes"`
+					SHA256 string `json:"sha256"`
+				}
+				if err := json.Unmarshal(raw, &out); err != nil {
+					t.Fatal(err)
+				}
+				if out.Bytes != int64(len(payload)) || out.SHA256 != hex.EncodeToString(want[:]) {
+					t.Fatalf("上传结果异常: %s", raw)
+				}
+				got := download(test.target)
+				if len(got) != len(payload) {
+					t.Fatalf("下载字节数 %d, want %d", len(got), len(payload))
+				}
+				if got := sha256.Sum256(got); got != want {
+					t.Fatal("下载内容与上传不一致")
+				}
+			})
+		}
+		// 令牌的暴露面只有上传：管理面其余接口必须仍然拒绝。
+		denied, err := http.NewRequest(http.MethodGet, base+"/api/v1/hosts", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		denied.Header.Set("Authorization", "Bearer "+tokenA.Token)
+		res, err := http.DefaultClient.Do(denied)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		if res.StatusCode != http.StatusForbidden {
+			t.Fatalf("令牌访问主机列表返回 %d, want %d", res.StatusCode, http.StatusForbidden)
+		}
+	})
+	t.Run("upload ticket closes the loop for large files", func(t *testing.T) {
+		// 票据端点是 Agent 传大文件的正门：URL 自带凭据，内容不经过模型上下文。
+		type ticketView struct {
+			URL       string `json:"url"`
+			Host      string `json:"host"`
+			ExpiresIn int    `json:"expires_in"`
+		}
+		session := connect(t, url, tokenA.Token)
+		defer session.Close()
+		ticket := decoded[ticketView](t, call(t, session, "upload_ticket", map[string]any{"host": ssh1.Name, "path": "~/onessh-e2e/"}))
+		if ticket.URL == "" || ticket.Host != ssh1.Name || ticket.ExpiresIn <= 0 {
+			t.Fatalf("票据响应异常: %+v", ticket)
+		}
+		endpoint := ticket.URL
+		if strings.HasPrefix(endpoint, "/") {
+			// 未配置 ONESSH_PUBLIC_URL 时网关只能给相对路径，这里补上来源。
+			endpoint = base + endpoint
+		}
+		payload := []byte("ticket-upload-payload")
+		var body bytes.Buffer
+		mw := multipart.NewWriter(&body)
+		fw, err := mw.CreateFormFile("file", "ticket.bin")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = fw.Write(payload); err != nil {
+			t.Fatal(err)
+		}
+		if err = mw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequest(http.MethodPost, endpoint, &body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		raw, _ := io.ReadAll(res.Body)
+		if res.StatusCode != http.StatusCreated {
+			t.Fatalf("票据上传返回 %d: %s", res.StatusCode, raw)
+		}
+		var out struct {
+			Bytes int64 `json:"bytes"`
+		}
+		if err = json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		if out.Bytes != int64(len(payload)) {
+			t.Fatalf("上传字节数 = %d, want %d", out.Bytes, len(payload))
+		}
+	})
+
 	a := connect(t, url, tokenA.Token)
 	defer a.Close()
 	b := connect(t, url, tokenB.Token)

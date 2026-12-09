@@ -25,6 +25,9 @@ const (
 	Monitor Group = "monitor"
 	Image   Group = "image"
 	Memory  Group = "memory"
+	// Scripts 是网关侧保存的运维脚本库；与 memory 一样属于 Agent 的持久资产，
+	// 但脚本会被真正执行，因此单独成组，可以只关脚本库而保留执行与文件工具。
+	Scripts Group = "scripts"
 )
 
 // Definition 把分组与它暴露的工具绑在一起：错误提示、文档和 mcpserver 的覆盖测试都读这张表，
@@ -40,11 +43,12 @@ var All = []Definition{
 	{Exec, []string{"exec", "session_env", "output_read"}},
 	{Fanout, []string{"exec_many"}},
 	{Jobs, []string{"job_start", "job_list", "job_status", "job_logs", "job_kill"}},
-	{Files, []string{"file_read", "file_write", "file_edit", "file_list", "file_transfer"}},
+	{Files, []string{"file_read", "file_write", "file_edit", "file_list", "file_transfer", "upload_ticket"}},
 	{Search, []string{"grep", "find"}},
 	{Monitor, []string{"host_status"}},
 	{Image, []string{"image_view"}},
 	{Memory, []string{"memory_remember", "memory_recall", "memory_list", "memory_update", "memory_forget", "memory_stats", "memory_sleep"}},
+	{Scripts, []string{"script_save", "script_list", "script_get", "script_delete", "script_run"}},
 }
 
 // Disabled 是被禁用的分组集合；零值（nil）表示全部启用。

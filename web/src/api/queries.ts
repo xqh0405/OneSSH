@@ -23,6 +23,9 @@ import type {
   Metric,
   RotateKeyPayload,
   RotateKeyResult,
+  Script,
+  ScriptPayload,
+  ScriptSummary,
   SSHKey,
   Token,
   TokenPayload,
@@ -47,6 +50,9 @@ export const queryKeys = {
   memoryList: (hostId: number | 'all', q: string, limit: number, offset: number) =>
     ['memories', 'list', hostId, q, limit, offset] as const,
   memoryStats: ['memories', 'stats'] as const,
+  /** 脚本列表、详情共用 ['scripts'] 前缀：增删改后一次前缀失效覆盖全部缓存 */
+  scripts: ['scripts'] as const,
+  script: (id: number) => ['scripts', 'detail', id] as const,
 }
 
 /** 所有 mutation 的统一失败提示；成功提示由调用方按语义给 */
@@ -364,6 +370,37 @@ export const useDeleteMemory = () =>
 
 export const useDeleteMemories = () =>
   useBatchMutation<number>((id) => del(`/memories/${id}`), queryKeys.memories, '删除')
+
+/* ── 脚本库 ─────────────────────────────────────────────────────── */
+
+/** 列表只取概览：正文按需再拉，避免一屏几百个脚本把正文全量传下来 */
+export const useScripts = () =>
+  useQuery({
+    queryKey: queryKeys.scripts,
+    queryFn: () => api<{ scripts: ScriptSummary[]; total: number }>('/scripts?limit=200'),
+  })
+
+/** 编辑弹窗按 id 拉正文；id 为空时不发请求 */
+export const useScript = (id: number | undefined) =>
+  useQuery({
+    queryKey: queryKeys.script(id ?? 0),
+    queryFn: () => api<Script>(`/scripts/${id}`),
+    enabled: id != null,
+  })
+
+export const useSaveScript = (id?: number) =>
+  useInvalidatingMutation<ScriptPayload, Script>(
+    (payload) => (id ? put<Script>(`/scripts/${id}`, payload) : post<Script>('/scripts', payload)),
+    queryKeys.scripts,
+    id ? '脚本已更新' : '脚本已保存',
+  )
+
+export const useDeleteScript = () =>
+  useInvalidatingMutation<number, void>(
+    (id) => del(`/scripts/${id}`),
+    queryKeys.scripts,
+    '脚本已删除',
+  )
 
 /* ── SFTP 上传 ──────────────────────────────────────────────────── */
 

@@ -18,6 +18,7 @@ import { MemoriesPage } from '@/pages/memories'
 import { MetricsPage } from '@/pages/metrics'
 import { NotFoundPage } from '@/pages/not-found'
 import { OAuthAuthorizePage } from '@/pages/oauth-authorize'
+import { ScriptsPage } from '@/pages/scripts'
 import { TerminalPage } from '@/pages/terminal'
 import { TokensPage } from '@/pages/tokens'
 
@@ -83,6 +84,7 @@ export default function App() {
                   <Route path="tokens" element={<TokensPage />} />
                   <Route path="terminal" element={<TerminalPage />} />
                   <Route path="files" element={<FilesPage />} />
+                  <Route path="scripts" element={<ScriptsPage />} />
                   <Route path="jobs" element={<JobsPage />} />
                   <Route path="activity" element={<ActivityPage />} />
                   <Route path="metrics" element={<MetricsPage />} />

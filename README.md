@@ -40,7 +40,7 @@
 - **随时可撤销。** 令牌是网关侧的一行记录，删掉即失效，不需要登录每台机器轮换 `authorized_keys`。
 - **全程留痕。** 每次调用、每次权限拒绝都写审计；`exec`、`exec_many` 与 `job_start` 另有逐次命令记录，可查看真实退出码和 stdout / stderr。文件正文和编辑内容只记长度摘要。
 
-对 Agent 侧则是一个标准 MCP 服务：`exec`、`file_read`、`file_edit`、`grep`、`find`、`memory_remember`、`memory_recall` 等工具开箱即用；运维事实按主机跨会话持久保存。
+对 Agent 侧则是一个标准 MCP 服务：`exec`、`file_read`、`file_edit`、`grep`、`find`、`script_run`、`memory_remember`、`memory_recall` 等工具开箱即用；常用运维脚本存在网关脚本库里一次写、反复跑，运维事实按主机跨会话持久保存。
 
 ## 快速开始
 
@@ -234,12 +234,12 @@ Authorization: Bearer osh_...
 
 ### 交互卡片（MCP Apps）
 
-OneSSH 为**全部 32 个工具**各提供一张 [MCP Apps](https://modelcontextprotocol.io/) 交互卡片。支持该扩展的客户端（ChatGPT 网页版、Claude 网页版与桌面版、MCPJam Inspector 等）会把工具结果直接渲染成卡片，而不是一大段 JSON：命令输出带行号与折叠、文件编辑显示彩色 diff、目录可以点进去、资源指标画成用量条、图片直接显示。
+OneSSH 为**每一个工具**各提供一张 [MCP Apps](https://modelcontextprotocol.io/) 交互卡片。支持该扩展的客户端（ChatGPT 网页版、Claude 网页版与桌面版、MCPJam Inspector 等）会把工具结果直接渲染成卡片，而不是一大段 JSON：命令输出带行号与折叠、文件编辑显示彩色 diff、目录可以点进去、资源指标画成用量条、图片直接显示。
 
 实现方式是标准的三件套，不依赖任何厂商私有协议：
 
 - 每个工具在 `tools/list` 里带 `_meta.ui.resourceUri`，指向 `ui://onessh/<工具名>?v=<内容哈希>`。
-- 同时附带旧版 `openai/outputTemplate` 别名，指向同一份正文的 `text/html+skybridge` 版本，供只认旧字段的 ChatGPT 版本读取。这份旧版资源走 URI 模板发布：按 URI 能读到，但不会出现在 `resources/list` 里，标准客户端看到的仍是干净的 32 条。
+- 同时附带旧版 `openai/outputTemplate` 别名，指向同一份正文的 `text/html+skybridge` 版本，供只认旧字段的 ChatGPT 版本读取。这份旧版资源走 URI 模板发布：按 URI 能读到，但不会出现在 `resources/list` 里，标准客户端看到的仍是干净的一份资源对应一张卡。
 - 对应资源以 `text/html;profile=mcp-app` 返回一份**完全自包含**的 HTML：样式与脚本全部内联，`_meta.ui.csp` 声明不访问任何外部域，宿主据此把 iframe 的 CSP 收到最紧。卡片不申请专用沙箱源（不发布 `ui.domain`）：正文自包含、不读写任何存储，没有需要稳定独立来源的理由。
 - 卡片通过 `postMessage` 上的 JSON-RPC 与宿主通信：`ui/initialize` 握手、`ui/notifications/tool-result` 接收结果、`ui/notifications/size-changed` 自适应高度，并跟随宿主下发的主题与设计令牌自动切换深浅色。
 
@@ -257,13 +257,22 @@ OneSSH 为**全部 32 个工具**各提供一张 [MCP Apps](https://modelcontext
 | 执行 | `exec` | `exec` · `session_env` · `output_read` |
 | 批量执行 | `fanout` | `exec_many` |
 | 后台任务 | `jobs` | `job_start` · `job_list` · `job_status` · `job_logs` · `job_kill` |
-| 文件 | `files` | `file_read` · `file_write` · `file_edit` · `file_list` · `file_transfer` |
+| 文件 | `files` | `file_read` · `file_write` · `file_edit` · `file_list` · `file_transfer` · `upload_ticket` |
 | 搜索 | `search` | `grep` · `find` |
 | 监控 | `monitor` | `host_status` |
 | 多媒体 | `image` | `image_view` |
 | 记忆 | `memory` | `memory_remember` · `memory_recall` · `memory_list` · `memory_update` · `memory_forget` · `memory_stats` · `memory_sleep` |
+| 脚本库 | `scripts` | `script_save` · `script_list` · `script_get` · `script_delete` · `script_run` |
 
 常用编码工具是完整对齐的：`file_read`、`file_write`、`file_edit`、`exec`、`grep`、`find`、`file_list` 分别对应 read、write、edit、bash、grep、find、ls。
+
+三段与「把脚本送上远端」直接相关的行为：
+
+- **`exec` 支持 `stdin`**：脚本正文走 SSH 数据通道，远端用 `bash -s`、`sh -s`、`python3 -` 或 `cat > 文件` 接收，不必把内容拼进 `command` 字符串，脚本里的引号、`$`、反斜杠不会再被本地或工具层提前解释。`stdin_encoding=base64` 可传二进制（压缩包、证书），上限 4MiB。
+- **`file_write` 支持 `append`**：长脚本可分多次追加写完而不截断已有内容；追加路径没有「临时文件 + rename」的原子性，中断会留下半截，需要回滚时先 `file_read` 备份。
+- **`file_edit` 保留原文件权限**：改写 `0755` 的运维脚本不会丢掉执行位，改写 `0600` 的私钥不会放宽到 `0644`。需要改权限请显式用 `file_write` 的 `mode`。
+
+脚本库是网关侧持久资产：`script_save` 按名字保存（同名覆盖并保留 id），`script_run` 把脚本里的 `{{参数}}` 替换后通过 stdin 交给解释器执行，解释器按 shebang 推断、没有 shebang 用 bash。脚本正文在审计里只记长度、在库中明文存储，因此不要写不可轮换的密码；`params` 会随审计参数落库，同样不要放凭证。脚本库按实例共享（与记忆的全局 bank 一致），所有有效令牌都能读写，`script_run` 仍然需要目标主机的授权。WebUI 的「脚本」页可以直接新建、编辑、删除。`script_run` 与 `exec` 一样生成 `run_id` 并写入命令记录，记录里带脚本名以便追溯。
 
 Agent 自带记忆系统时，用 `ONESSH_DISABLED_TOOLS=memory` 让网关只做 SSH 运维；关闭仅影响 MCP 暴露面，WebUI 的记忆页与 `/api/v1/memories` 仍可查看与清理既有记忆。多 Agent 共用同一实例时，可在令牌创建/更新或 OAuth 同意页按相同工具组再收紧：对该 Bearer 隐藏 `tools/list`、拒绝 `tools/call` 并记审计，无需重启进程；有效禁用为进程级与令牌级的并集。
 
@@ -271,7 +280,7 @@ Agent 自带记忆系统时，用 `ONESSH_DISABLED_TOOLS=memory` 让网关只做
 
 工具组限制不是主机操作沙箱：保留 `exec` 仍可通过命令读写文件，`fanout` 和 `jobs` 也有独立的命令执行入口。不要仅靠禁用 `files` 或 `exec` 一组来实现主机只读权限；远程账号本身仍应遵循最小权限原则。
 
-`file_edit` 支持 `expected_sha256` 乐观锁，冲突时应重新读取。大输出会返回 `artifact_id`，再用 `output_read` 分段读取或正则过滤。
+`file_edit` 支持 `expected_sha256` 乐观锁，冲突时应重新读取；写回时保留文件原有权限。大输出会返回 `artifact_id`，再用 `output_read` 分段读取或正则过滤。
 主机配置支持可选的 `jump_host`（REST/MCP 输入使用跳板主机名，列表输出仍以稳定 ID 关联）。连接会复用连接池中的跳板并通过 SSH TCP 隧道到达目标，对命令、文件、任务、终端和监控工具透明；最多串联 5 级且禁止成环。被其他主机依赖的跳板不能直接删除，需先把依赖者改回直连或切换到其他跳板。
 `hosts_list` 会返回每台授权主机的 `tags`（无标签时为 `[]`），普通执行令牌无需 `manage_hosts` 即可据此按环境或用途筛选目标；标签本身的增删改仍归主机管理工具。
 主机可在 WebUI 主机列表的「⋯」菜单中归档（REST：`POST /api/v1/hosts/{id}/archive`、`/unarchive`）。归档保留配置、凭据、令牌授权、记忆与历史记录，但会断开连接池中的连接、停止监控轮询、停止刷新其后台任务，并对所有令牌隐藏：`hosts_list` 不再返回它，按主机或 `job_id` 调用的 MCP 工具返回 `host archived`；`hosts_manage_list` 以 `archived` 字段标出。仍被未归档主机用作跳板的主机不能归档，跳板处于归档状态时其依赖者也不能取消归档。取消归档后一切恢复，运行中任务的 7 天失联判定从取消归档时刻重新起算。
@@ -294,7 +303,42 @@ WebUI 的「活动」页会为每次 `exec`、`job_start`，以及 `exec_many` �
 
 </details>
 
-### 给 Agent 的说明层
+### 上传大文件（走 HTTP，不经 MCP 参数）
+
+MCP 工具的参数是模型自己写出来的 JSON：文件内容一旦走参数，就得从模型上下文里流过，所以 `file_write` 与 `exec` 的 `stdin`（4MiB 上限）实际只适合几十 KB 到几 MB 的文本，调大上限也不会改变这一点。大文件让 Agent 直接走 HTTP——内容从磁盘进网关，经 SFTP 落到目标主机，全程不经过模型。
+
+Agent 不用自己拼 URL，调一次 `upload_ticket` 就能拿到一次性地址和可直接执行的命令：
+
+```json
+{"host": "web", "path": "/opt/app/"}
+```
+
+```json
+{
+  "url": "https://onessh.example/upload/ut_...",
+  "command": "curl -F 'file=@<本地文件>' 'https://onessh.example/upload/ut_...'",
+  "expires_in": 900,
+  "note": "票据一次性：上传一旦成功即作废；传输失败会把票据放回去，可以用同一个 URL 重试。"
+}
+```
+
+票据默认 15 分钟有效、一次性、只对签票时的那台主机生效；`path` 一旦写进票据，上传时用 query 也改不到别处。没有可执行 shell 的 Agent 可以把 `command` 原样交给用户执行。
+
+```sh
+# 令牌即凭据，不需要管理员密码；主机段写名字或 id 都可以
+curl -H "Authorization: Bearer $ONESSH_TOKEN" \
+     -F "file=@./app.jar" \
+     "https://onessh.example/api/v1/sftp/web/upload?path=/opt/app/"
+```
+
+- **目标路径**用 query 的 `path`：以 `/` 结尾表示「放进这个目录、沿用原文件名」，否则整串就是完整目标路径；省略时落到登录用户的家目录。
+- **流式转发**：网关不把文件读进内存，单请求上限 64GiB，实际能传多大由目标主机磁盘决定；返回 `{"bytes":…,"sha256":…}`，可以直接和本地 `sha256sum` 对齐。
+- **令牌只有这一个端点**：同一把令牌请求 `/api/v1/hosts` 会得到 403，管理面（主机配置、密钥、令牌）仍然只认管理员会话。
+- **范围与 denylist 沿用令牌**：可用主机由 `/api/v1/tokens` 的 `host_ids` / `all_hosts` 决定；令牌禁用了 `files` 工具组时，上传也一并拒绝，HTTP 不能绕过 MCP 侧的禁用。
+
+WebUI 的文件页用的是同一条接口，只是它把 `path` 放在表单字段里，兼容老客户端（此时网关会先把文件暂存到本地临时目录，等 `path` 到齐再推远端）。
+
+
 
 工具选得对不对，取决于服务器把话说清楚了没有。OneSSH 在三处提供说明，都会随 `initialize` 和 `tools/list` 一次性交给客户端：
 

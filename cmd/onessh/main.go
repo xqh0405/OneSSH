@@ -60,7 +60,7 @@ func main() {
 		DisabledTools: cfg.DisabledTools,
 	})
 	defer mcpService.Close()
-	adminAuth := webapi.NewAdminAuth(cfg.AdminPassword, cfg.MasterKey)
+	adminAuth := webapi.NewAdminAuth(cfg.AdminPassword, cfg.MasterKey, st)
 	rotator := keyrotate.New(st, box, pool, mcpService.Files, mcpService.Exec)
 	adminAPI := webapi.NewAPI(st, box, pool, hosts, mcpService.Exec, mcpService.Files, mcpService.Jobs, mcpService.Monitor, memEngine, bus, rotator)
 
@@ -75,6 +75,8 @@ func main() {
 	mux.Handle("POST /api/v1/oauth/authorization", adminAuth.Require(http.HandlerFunc(oauthService.AuthorizationDecision)))
 	mux.Handle("/mcp", mcpserver.Handler(st, mcpService, oauthService.ResourceURLs))
 	mux.Handle("/api/v1/", http.StripPrefix("/api/v1", adminAuth.Require(adminAPI.Handler())))
+	// 票据上传端点独立于管理面：URL 里的票据本身就是凭据，不带会话也不需要 Bearer。
+	mux.HandleFunc("POST /upload/{ticket}", adminAPI.TicketUpload)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if err := st.Health(r.Context()); err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)

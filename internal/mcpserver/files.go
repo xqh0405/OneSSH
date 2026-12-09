@@ -20,6 +20,7 @@ type FileWriteInput struct {
 	Path    string `json:"path" jsonschema:"远程文件路径，父目录不存在会自动创建"`
 	Content string `json:"content" jsonschema:"写入的完整文件内容，会覆盖原文件"`
 	Mode    string `json:"mode,omitempty" jsonschema:"八进制权限，例如 0644 或 0600，默认 0644"`
+	Append  bool   `json:"append,omitempty" jsonschema:"true 时追加到文件末尾而不是覆盖：长脚本可以分多次写完，已有文件不会被截断；新建文件仍按 mode 创建，已存在的文件不改权限"`
 }
 type FileEditInput struct {
 	Host           string       `json:"host" jsonschema:"SSH 主机名，取自 hosts_list"`
@@ -64,6 +65,7 @@ func (s *Server) registerFiles(f *files.Manager) {
 		Title: "写入远程文件",
 		Description: "把 content 作为完整文件内容写到远程主机：先写同目录临时文件再 rename 覆盖，避免读到写了一半的文件；自动创建父目录，返回写入字节数与 SHA-256。" +
 			"这是整文件覆盖，只改局部请用 file_edit，否则会丢掉这次没写进 content 的内容。" +
+			"需要分段写长脚本时传 append=true：追加到末尾、不截断已有内容，但此时没有原子 rename，中断会留下半截；返回的 sha256 是本次追加片段的摘要，不是全文摘要。" +
 			"目标文件系统不支持覆盖 rename 时会退化为先删后写，结果里 non_atomic=true 并带 warning。",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), IdempotentHint: true, OpenWorldHint: new(true)},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in FileWriteInput) (*mcp.CallToolResult, files.WriteResult, error) {
@@ -78,7 +80,13 @@ func (s *Server) registerFiles(f *files.Manager) {
 			}
 			mode = os.FileMode(v)
 		}
-		out, err := f.Write(ctx, in.Host, in.Path, []byte(in.Content), mode)
+		var out files.WriteResult
+		var err error
+		if in.Append {
+			out, err = f.Append(ctx, in.Host, in.Path, []byte(in.Content), mode)
+		} else {
+			out, err = f.Write(ctx, in.Host, in.Path, []byte(in.Content), mode)
+		}
 		if err != nil {
 			return errorResult(err.Error()), out, nil
 		}
@@ -88,8 +96,9 @@ func (s *Server) registerFiles(f *files.Manager) {
 		Name:  "file_edit",
 		Title: "结构化编辑远程文件",
 		Description: "对远程文本文件做精确替换，是修改配置和代码的首选方式。每个 edit 的 old_text 必须在文件中恰好出现一次，否则整批编辑失败且文件保持原样——匹配不唯一时请把上下文写长一些。" +
-			"编辑按数组顺序依次应用，成功后返回统一 diff 和新的 SHA-256。传 expected_sha256（来自 file_read）可开启乐观锁，冲突时应重新 file_read 再重试。" +
-			"注意写回后权限固定为 0644，需要其他权限请改用 file_write 并指定 mode。",
+			"编辑按数组顺序依次应用，成功后返回统一 diff 和新的 SHA-256。" +
+			"写回时保留文件原有权限（可执行脚本的执行位、0600 私钥的私有性都不会被改掉）；需要改权限请用 file_write 指定 mode。" +
+			"传 expected_sha256（来自 file_read）可开启乐观锁，冲突时应重新 file_read 再重试。",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), IdempotentHint: false, OpenWorldHint: new(true)},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in FileEditInput) (*mcp.CallToolResult, files.EditResult, error) {
 		if _, err := AuthorizedHost(ctx, in.Host); err != nil {

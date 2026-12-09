@@ -27,6 +27,10 @@ type Options struct {
 	Tail      bool
 	CaptureID string
 	OnOutput  func(stream string, chunk []byte)
+	// Stdin 非空时写入远端命令的标准输入再关闭。用于 `bash -s` 直接执行脚本、
+	// `cat > 文件` 上传文本：走数据通道，不必在 command 里拼 heredoc 再和引号、
+	// 变量展开、反斜杠打交道。远端命令不读 stdin 时写入会在会话结束后自然失败。
+	Stdin []byte
 }
 type Result struct {
 	Stdout             string `json:"stdout"`
@@ -281,6 +285,11 @@ func (r *Runner) Run(ctx context.Context, client *ssh.Client, command, cwd strin
 	}
 	session.Stdout = stdout
 	session.Stderr = stderr
+	if len(opt.Stdin) > 0 {
+		// ssh 库会在 Start 后异步把 Reader 拷到远端并关闭写端；这里不需要自己开管道，
+		// 也就不会与 session.Wait 抢同一个生命周期。
+		session.Stdin = bytes.NewReader(opt.Stdin)
+	}
 	if err = session.Start(commandScript(command, cwd, env, trailerID)); err != nil {
 		if capture != nil {
 			capture.close()

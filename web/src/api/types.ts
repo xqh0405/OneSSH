@@ -264,3 +264,30 @@ export type OAuthDecisionPayload = {
 
 /** 无论批准还是拒绝，后端都给出下一跳；拒绝时带 error=access_denied */
 export type OAuthDecisionResult = { redirect_uri: string }
+
+/** 脚本库列表项：正文不随列表返回，编辑时按 id 单独取 */
+export type ScriptSummary = {
+  id: number
+  name: string
+  description: string
+  bytes: number
+  created_at: number
+  updated_at: number
+}
+
+/** 脚本详情；name 是唯一键，更新时不可改 */
+export type Script = {
+  id: number
+  name: string
+  description: string
+  content: string
+  created_at: number
+  updated_at: number
+}
+
+/** 脚本表单载荷（创建/编辑共用，编辑时 name 被服务端忽略） */
+export type ScriptPayload = {
+  name: string
+  description: string
+  content: string
+}

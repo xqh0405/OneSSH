@@ -38,6 +38,8 @@ type Server struct {
 	Memory        *memoryx.Engine
 	apps          *appCatalog
 	disabledTools toolgroups.Disabled
+	// publicURL 是网关对外来源地址，upload_ticket 用它拼出可直接 curl 的绝对 URL。
+	publicURL string
 }
 
 // Options 收拢 New 的可调参数：按组关闭工具属于实例级配置，再往位置参数上堆会让调用点
@@ -56,7 +58,7 @@ type Options struct {
 }
 
 func New(st *store.Store, pool *sshpool.Pool, bus *events.Bus, hosts *hostmanager.Manager, memory *memoryx.Engine, opts Options) *Server {
-	s := &Server{Store: st, Pool: pool, Events: bus, HostManager: hosts, Memory: memory, Exec: execx.New(opts.DataDir), disabledTools: opts.DisabledTools}
+	s := &Server{Store: st, Pool: pool, Events: bus, HostManager: hosts, Memory: memory, Exec: execx.New(opts.DataDir), disabledTools: opts.DisabledTools, publicURL: opts.PublicURL}
 	if err := st.RecoverInterruptedCommandRuns(context.Background(), time.Now().UnixMilli()); err != nil {
 		log.Printf("恢复中断的命令执行记录失败: %v", err)
 	}
@@ -83,12 +85,16 @@ func New(st *store.Store, pool *sshpool.Pool, bus *events.Bus, hosts *hostmanage
 	}
 	if on(toolgroups.Files) {
 		s.registerFiles(s.Files)
+		s.registerUpload()
 	}
 	if on(toolgroups.Search) {
 		s.registerSearch(searchx.New(pool, s.Files.Clients, opts.SearchHelper))
 	}
 	if on(toolgroups.Memory) {
 		s.registerMemory()
+	}
+	if on(toolgroups.Scripts) {
+		s.registerScripts()
 	}
 	if on(toolgroups.Image) {
 		s.registerImage(s.Files)
@@ -211,7 +217,9 @@ func redact(v any) {
 			switch k {
 			case "password":
 				x[k] = "<redacted>"
-			case "content", "edits":
+			// stdin 是数据通道，承载脚本、证书、私钥；与正文一样只记长度，
+			// 不让 4MiB 的正文以明文落进持久审计表。
+			case "content", "edits", "stdin":
 				b, _ := json.Marshal(val)
 				x[k] = fmt.Sprintf("<len=%d>", len(b))
 			default:

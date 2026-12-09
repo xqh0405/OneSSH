@@ -2,6 +2,20 @@
 
 本文件记录 OneSSH 的重要变更，格式参考 [Keep a Changelog](https://keepachangelog.com/)。
 
+## [未发布]
+
+### 新增
+
+- 脚本库：新增 `scripts` 工具组与 `script_save` / `script_list` / `script_get` / `script_delete` / `script_run`。脚本按名字存在网关里（同名覆盖并保留 id），`script_run` 渲染 `{{参数}}` 占位后通过 stdin 执行，解释器按 shebang 推断、没有 shebang 用 bash；与 `exec` 一样生成 `run_id` 并写入命令记录。WebUI 新增「脚本」页，REST 提供 `GET/POST /api/v1/scripts` 与 `GET/PUT/DELETE /api/v1/scripts/{id}`。脚本正文在审计中只记长度；正文上限 256KiB。
+- `exec` 新增 `stdin` / `stdin_encoding`：脚本或文件内容走 SSH 数据通道，远端用 `bash -s`、`cat > 文件` 等方式接收，避免把内容拼进 `command` 后与引号、变量展开、反斜杠反复搏斗；`base64` 可传二进制，上限 4MiB。
+- `file_write` 新增 `append`：追加写入而不截断已有内容，用于分段写长脚本；追加路径不做临时文件 + rename，结果中 `appended=true`，此时 `sha256` 是本次片段摘要。
+- 大文件上传：新增 `upload_ticket` 工具与 `POST /upload/{ticket}` 端点。MCP 工具参数由模型自己写出，内容走参数就要经过上下文，所以 `file_write` 与 `exec` 的 `stdin` 实际只适合几 MB 以内的文本；`upload_ticket` 只签发一次性上传地址（默认 15 分钟、绑定主机与可选路径、成功即失效），由 Agent 自己的 shell 执行 `curl -F` 完成传输，网关流式转发到目标主机并返回 `bytes` 与 `sha256`。路径一旦写进票据，上传时用 query 也改不到别处；传输失败会把票据放回去供重试。
+- MCP 令牌可直接调用上传端点（`Authorization: Bearer`），且**只放行上传**：管理面的其余接口仍然只认管理员会话，`files` 组被禁用时上传一并拒绝。
+
+### 修复
+
+- `file_edit` 写回时保留原文件权限：此前固定按 `0644` 重建，编辑可执行脚本会丢掉执行位（`./script.sh` 直接 permission denied），编辑 `0600` 的私钥反而被放宽。
+
 ## [0.1.21] - 2026-11-01
 
 ### 新增

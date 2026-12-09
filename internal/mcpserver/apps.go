@@ -76,6 +76,7 @@ var appBindings = []appBinding{
 	{Tool: "file_edit", View: "files", Title: "文件编辑", Summary: "结构化编辑产生的统一 diff", Invoking: "正在编辑文件…", Invoked: "文件已编辑"},
 	{Tool: "file_list", View: "files", Title: "目录列表", Summary: "远程目录的一层条目", Invoking: "正在列出目录…", Invoked: "目录已列出", Callable: true},
 	{Tool: "file_transfer", View: "files", Title: "文件传输", Summary: "跨主机传输的字节数与校验结果", Invoking: "正在传输文件…", Invoked: "文件传输完成"},
+	{Tool: "upload_ticket", View: "files", Title: "上传票据", Summary: "一次性上传地址与可直接执行的 curl 命令", Invoking: "正在签发上传票据…", Invoked: "上传票据已签发"},
 
 	{Tool: "grep", View: "search", Title: "内容搜索", Summary: "按文件分组的匹配行与上下文", Invoking: "正在搜索内容…", Invoked: "内容搜索完成"},
 	{Tool: "find", View: "search", Title: "路径查找", Summary: "按 glob 命中的路径列表", Invoking: "正在查找路径…", Invoked: "路径查找完成"},
@@ -87,6 +88,12 @@ var appBindings = []appBinding{
 	{Tool: "memory_forget", View: "memory", Title: "删除记忆", Summary: "记忆删除结果", Invoking: "正在删除记忆…", Invoked: "记忆已删除"},
 	{Tool: "memory_stats", View: "memory", Title: "记忆统计", Summary: "各 bank 的条数与向量覆盖率", Invoking: "正在统计记忆…", Invoked: "记忆统计完成", Callable: true},
 	{Tool: "memory_sleep", View: "memory", Title: "记忆维护", Summary: "去重、衰减与清理的数量", Invoking: "正在整理记忆…", Invoked: "记忆整理完成"},
+
+	{Tool: "script_save", View: "scripts", Title: "保存脚本", Summary: "脚本库保存结果与是否覆盖", Invoking: "正在保存脚本…", Invoked: "脚本已保存"},
+	{Tool: "script_list", View: "scripts", Title: "脚本列表", Summary: "脚本库里的名称、说明与更新时间", Invoking: "正在读取脚本库…", Invoked: "脚本库已读取", Callable: true},
+	{Tool: "script_get", View: "scripts", Title: "读取脚本", Summary: "脚本文本与时间戳", Invoking: "正在读取脚本…", Invoked: "脚本已读取", Callable: true},
+	{Tool: "script_delete", View: "scripts", Title: "删除脚本", Summary: "脚本删除结果", Invoking: "正在删除脚本…", Invoked: "脚本已删除"},
+	{Tool: "script_run", View: "scripts", Title: "执行脚本", Summary: "脚本输出、退出码与截断信息", Invoking: "正在执行脚本…", Invoked: "脚本已执行"},
 
 	{Tool: "host_status", View: "monitor", Title: "资源指标", Summary: "CPU、内存、负载与磁盘用量快照", Invoking: "正在读取资源指标…", Invoked: "资源指标已读取", Callable: true},
 

@@ -2,6 +2,7 @@ import {
   Brain,
   Broadcast,
   ChartLine,
+  FileCode,
   FolderOpen,
   HardDrives,
   Key,
@@ -30,6 +31,7 @@ export const navGroups: NavGroup[] = [
     items: [
       { to: '/terminal', label: '终端', icon: Terminal },
       { to: '/files', label: '文件', icon: FolderOpen },
+      { to: '/scripts', label: '脚本', icon: FileCode },
       { to: '/jobs', label: '任务', icon: Broadcast },
     ],
   },
