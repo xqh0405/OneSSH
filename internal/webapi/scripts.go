@@ -73,7 +73,13 @@ func (a *API) scripts(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, errors.New("脚本正文超过 256KiB 上限"))
 		return
 	}
-	script, created, err := a.Store.SaveScript(r.Context(), name, strings.TrimSpace(in.Description), in.Content, time.Now().Unix())
+	// 管理员新建的脚本 owner 为空：MCP 侧对这类脚本只读，只能从这里维护。
+	script, created, err := a.Store.SaveScript(r.Context(), store.ScriptSave{
+		Name:        name,
+		Description: strings.TrimSpace(in.Description),
+		Content:     in.Content,
+		Now:         time.Now().Unix(),
+	})
 	if err != nil {
 		apiError(w, http.StatusInternalServerError, err)
 		return
@@ -139,7 +145,14 @@ func (a *API) script(w http.ResponseWriter, r *http.Request) {
 			apiError(w, http.StatusBadRequest, errors.New("脚本正文超过 256KiB 上限"))
 			return
 		}
-		updated, _, err := a.Store.SaveScript(r.Context(), current.Name, strings.TrimSpace(in.Description), in.Content, time.Now().Unix())
+		// 管理员不受归属限制（OwnerTokenID 留 0），而 upsert 只改正文与说明、
+		// 不碰 owner_token_id，所以改一份令牌创建的脚本不会把它变成人人可改。
+		updated, _, err := a.Store.SaveScript(r.Context(), store.ScriptSave{
+			Name:        current.Name,
+			Description: strings.TrimSpace(in.Description),
+			Content:     in.Content,
+			Now:         time.Now().Unix(),
+		})
 		if err != nil {
 			apiError(w, http.StatusInternalServerError, err)
 			return

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 
@@ -177,11 +176,11 @@ func (s *Server) sessionEnv(ctx context.Context, _ *mcp.CallToolRequest, in Sess
 	if state.Env == nil {
 		state.Env = map[string]string{}
 	}
-	valid := regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	// 与 job_start 共用同一套校验：两份正则各写一遍，迟早会有一处被改漏。
+	if err := execx.ValidateEnvKeys(in.Set); err != nil {
+		return errorResult(err.Error()), SessionEnvOutput{}, nil
+	}
 	for k, v := range in.Set {
-		if !valid.MatchString(k) {
-			return errorResult(fmt.Sprintf("环境变量名无效: %s", k)), SessionEnvOutput{}, nil
-		}
 		state.Env[k] = v
 	}
 	for _, k := range in.Unset {

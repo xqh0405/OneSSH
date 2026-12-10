@@ -201,8 +201,11 @@ type Script struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Content     string `json:"content"`
-	CreatedAt   int64  `json:"created_at"`
-	UpdatedAt   int64  `json:"updated_at"`
+	// OwnerTokenID 非空表示由某个 MCP 令牌创建：只有它能覆盖或删除，管理员不受限。
+	// 不出现在 JSON 里，避免把内部令牌 id 暴露给脚本的读取方。
+	OwnerTokenID sql.NullInt64 `json:"-"`
+	CreatedAt    int64         `json:"created_at"`
+	UpdatedAt    int64         `json:"updated_at"`
 }
 
 // ScriptSummary 是列表用的轻量视图：不带正文，避免 script_list 把整个脚本库一次塞给模型。
@@ -211,8 +214,10 @@ type ScriptSummary struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Bytes       int64  `json:"bytes"`
-	CreatedAt   int64  `json:"created_at"`
-	UpdatedAt   int64  `json:"updated_at"`
+	// OwnerTokenID 同 Script，只用于让 MCP 侧算出「这个令牌能不能改」。
+	OwnerTokenID sql.NullInt64 `json:"-"`
+	CreatedAt    int64         `json:"created_at"`
+	UpdatedAt    int64         `json:"updated_at"`
 }
 
 type MemoryWithRank struct {

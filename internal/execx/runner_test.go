@@ -2,6 +2,7 @@ package execx
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,7 +40,7 @@ func TestLimitedWriterAndLines(t *testing.T) {
 	if string(selected) != "1\n2" || total != 3 || !cut {
 		t.Fatalf("行选择 %q %d %v", selected, total, cut)
 	}
-	if !strings.Contains(Script("pwd", "~", map[string]string{"A": "b"}), "export A='b'") {
+	if !strings.Contains(commandScript("pwd", "~", map[string]string{"A": "b"}, ""), "export A='b'") {
 		t.Fatal("脚本缺少 env")
 	}
 }
@@ -229,5 +230,34 @@ func TestReadCommandOutputPreservesUTF8AcrossPages(t *testing.T) {
 	}
 	if offset != int64(len(binary)) || !utf8.ValidString(output.String()) || !strings.Contains(output.String(), "A你") {
 		t.Fatalf("二进制分页结果异常: offset=%d output=%q", offset, output.String())
+	}
+}
+
+func TestValidateEnvKeys(t *testing.T) {
+	if err := ValidateEnvKeys(nil); err != nil {
+		t.Fatalf("空环境应放行: %v", err)
+	}
+	if err := ValidateEnvKeys(map[string]string{"PATH": "/bin", "_x1": "v", "A": ""}); err != nil {
+		t.Fatalf("合法键应放行: %v", err)
+	}
+	// 这些键会被裸拼进远端脚本的 export 行，必须在生成脚本之前拒掉
+	invalid := []string{"X=1; touch /tmp/pwned #", "A B", "1ABC", "", "a\nb", "x$(id)", "a-b"}
+	for _, key := range invalid {
+		if err := ValidateEnvKeys(map[string]string{key: "v"}); err == nil {
+			t.Fatalf("%q 应被拒绝", key)
+		}
+	}
+}
+
+// Run 必须在建 SSH session 之前拒绝非法键：client 传 nil 也只会拿到校验错误，
+// 不会走到 client.NewSession() 而 panic。这条断言把「校验前置」钉在测试里。
+func TestRunRejectsInvalidEnvKeyBeforeDial(t *testing.T) {
+	runner := New(t.TempDir())
+	_, err := runner.Run(context.Background(), nil, "true", "~", map[string]string{"X=1; id": "v"}, Options{})
+	if err == nil {
+		t.Fatal("非法环境变量名应被拒绝")
+	}
+	if !strings.Contains(err.Error(), "环境变量名无效") {
+		t.Fatalf("错误信息应指明环境变量名: %v", err)
 	}
 }

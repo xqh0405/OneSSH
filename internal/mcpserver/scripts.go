@@ -35,8 +35,15 @@ type ScriptListInput struct {
 	Limit  int `json:"limit,omitempty" jsonschema:"返回条数，默认 50，上限 200"`
 	Offset int `json:"offset,omitempty" jsonschema:"分页偏移量，默认 0"`
 }
+
+// scriptSummary 在存储层概览上补一个 editable：调用方据此知道哪几份自己有权改，
+// 不必先去撞一次拒绝。
+type scriptSummary struct {
+	store.ScriptSummary
+	Editable bool `json:"editable"`
+}
 type ScriptListOutput struct {
-	Scripts []store.ScriptSummary `json:"scripts"`
+	Scripts []scriptSummary `json:"scripts"`
 }
 
 type ScriptNameInput struct {
@@ -86,32 +93,24 @@ func (s *Server) registerScripts() {
 		Name:  "script_save",
 		Title: "保存运维脚本",
 		Description: "把常用运维脚本存进网关脚本库，按 name 覆盖并保留 id；之后用 script_run 一句话执行，不必每次重新生成全文。" +
+			"**只能覆盖自己创建的脚本**：管理员维护的脚本与其它令牌创建的脚本在 MCP 侧只读，需要不同逻辑请换一个名字新建。" +
 			"脚本正文供 script_run 通过 stdin 执行，解释器按 shebang 推断。" +
 			"脚本库与调用参数都会明文进入审计：不要写不可轮换的明文密码或私钥，也不要把凭证放进 params；敏感值改用运行时从受控来源读取（环境变量或凭据文件）。" +
 			"单个脚本上限 256KiB；更长的内容请用 file_write 上传成文件。",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), IdempotentHint: true, OpenWorldHint: new(false)},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in ScriptSaveInput) (*mcp.CallToolResult, ScriptSaveOutput, error) {
-		name := strings.TrimSpace(in.Name)
-		if err := store.ValidateScriptName(name); err != nil {
-			return errorResult(err.Error()), ScriptSaveOutput{}, nil
-		}
-		if strings.TrimSpace(in.Content) == "" {
-			return errorResult("content 不能为空"), ScriptSaveOutput{}, nil
-		}
-		if len(in.Content) > maxScript {
-			return errorResult(fmt.Sprintf("脚本超过 %d 字节上限，请用 file_write 上传成文件", maxScript)), ScriptSaveOutput{}, nil
-		}
-		script, created, err := s.Store.SaveScript(ctx, name, strings.TrimSpace(in.Description), in.Content, time.Now().Unix())
+		out, err := s.scriptSave(ctx, in)
 		if err != nil {
 			return errorResult(err.Error()), ScriptSaveOutput{}, nil
 		}
-		return nil, ScriptSaveOutput{ID: script.ID, Name: script.Name, Created: created, Bytes: int64(len(in.Content))}, nil
+		return nil, out, nil
 	})
 
 	register[ScriptListInput, ScriptListOutput](s, &mcp.Tool{
 		Name:  "script_list",
 		Title: "列出运维脚本",
 		Description: "列出脚本库里已保存的脚本名、说明、字节数与更新时间，按更新时间倒序；不返回正文，要看正文用 script_get。" +
+			"每条带 editable：true 表示当前令牌能覆盖或删除它（只有创建者可以）。" +
 			"执行脚本前先 list 一次确认名字，避免凭印象拼一个不存在的脚本名。",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: new(false)},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in ScriptListInput) (*mcp.CallToolResult, ScriptListOutput, error) {
@@ -127,7 +126,12 @@ func (s *Server) registerScripts() {
 		if err != nil {
 			return errorResult(err.Error()), ScriptListOutput{}, nil
 		}
-		return nil, ScriptListOutput{Scripts: scripts}, nil
+		tokenID, _ := tokenIDFromContext(ctx)
+		out := make([]scriptSummary, 0, len(scripts))
+		for _, script := range scripts {
+			out = append(out, scriptSummary{ScriptSummary: script, Editable: scriptWritable(script.OwnerTokenID, tokenID)})
+		}
+		return nil, ScriptListOutput{Scripts: out}, nil
 	})
 
 	register[ScriptNameInput, ScriptGetOutput](s, &mcp.Tool{
@@ -147,22 +151,17 @@ func (s *Server) registerScripts() {
 	})
 
 	register[ScriptNameInput, ScriptDeleteOutput](s, &mcp.Tool{
-		Name:        "script_delete",
-		Title:       "删除运维脚本",
-		Description: "按名字删除脚本库里的一个脚本；删除不可恢复，删除前先用 script_get 核对正文，确认就是那个要删的脚本再调用。",
+		Name:  "script_delete",
+		Title: "删除运维脚本",
+		Description: "按名字删除脚本库里的一个脚本；只能删除自己创建的，管理员维护的与其它令牌创建的脚本在 MCP 侧只读。" +
+			"删除不可恢复，删除前先用 script_get 核对正文，确认就是那个要删的脚本再调用。",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), IdempotentHint: true, OpenWorldHint: new(false)},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in ScriptNameInput) (*mcp.CallToolResult, ScriptDeleteOutput, error) {
-		script, err := s.Store.GetScriptByName(ctx, strings.TrimSpace(in.Name))
+		out, err := s.scriptDelete(ctx, in)
 		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return errorResult(fmt.Sprintf("脚本 %q 不存在", in.Name)), ScriptDeleteOutput{}, nil
-			}
 			return errorResult(err.Error()), ScriptDeleteOutput{}, nil
 		}
-		if err = s.Store.DeleteScript(ctx, script.ID); err != nil {
-			return errorResult(err.Error()), ScriptDeleteOutput{}, nil
-		}
-		return nil, ScriptDeleteOutput{Deleted: true}, nil
+		return nil, out, nil
 	})
 
 	register[ScriptRunInput, ScriptRunOutput](s, &mcp.Tool{
@@ -242,6 +241,102 @@ func (s *Server) registerScripts() {
 		}
 		return nil, ScriptRunOutput{RunID: run.ID, Name: name, Result: res}, nil
 	})
+}
+
+// tokenIDFromContext 取当前 Bearer 令牌的 id。没有身份时返回 ok=false，
+// 脚本的写操作据此 fail-closed：宁可拒绝，也不在无主的身份下改动共享资产。
+func tokenIDFromContext(ctx context.Context) (int64, bool) {
+	p, ok := FromContext(ctx)
+	if !ok || p.Token.ID == 0 {
+		return 0, false
+	}
+	return p.Token.ID, true
+}
+
+// scriptWritable 判断这个令牌能否覆盖或删除该脚本：只有创建者可以。
+// 管理员创建的（owner 为空）与升级前遗留的共享脚本对 MCP 一律只读——
+// 否则任一令牌都能覆盖管理员常用脚本，等别的令牌在别的机器上 script_run 时执行它的代码。
+func scriptWritable(owner sql.NullInt64, tokenID int64) bool {
+	return tokenID != 0 && owner.Valid && owner.Int64 == tokenID
+}
+
+func scriptOwnerError(name string, owner sql.NullInt64, tokenID int64) error {
+	if scriptWritable(owner, tokenID) {
+		return nil
+	}
+	if !owner.Valid {
+		return fmt.Errorf("脚本 %q 由管理员维护，MCP 侧只读：要保留自己的版本请换一个名字新建", name)
+	}
+	return fmt.Errorf("脚本 %q 属于其它令牌，MCP 侧只读：要保留自己的版本请换一个名字新建", name)
+}
+
+func (s *Server) scriptSave(ctx context.Context, in ScriptSaveInput) (ScriptSaveOutput, error) {
+	tokenID, ok := tokenIDFromContext(ctx)
+	if !ok {
+		return ScriptSaveOutput{}, toolError("unauthorized")
+	}
+	name := strings.TrimSpace(in.Name)
+	if err := store.ValidateScriptName(name); err != nil {
+		return ScriptSaveOutput{}, err
+	}
+	if strings.TrimSpace(in.Content) == "" {
+		return ScriptSaveOutput{}, errors.New("content 不能为空")
+	}
+	if len(in.Content) > maxScript {
+		return ScriptSaveOutput{}, fmt.Errorf("脚本超过 %d 字节上限，请用 file_write 上传成文件", maxScript)
+	}
+	existing, err := s.Store.GetScriptByName(ctx, name)
+	switch {
+	case err == nil:
+		// 已存在：先判定归属，给出能看懂的拒绝理由；真正的防并发覆盖在存储层。
+		if ownerErr := scriptOwnerError(existing.Name, existing.OwnerTokenID, tokenID); ownerErr != nil {
+			return ScriptSaveOutput{}, ownerErr
+		}
+	case errors.Is(err, sql.ErrNoRows):
+		// 新建，归当前令牌
+	default:
+		return ScriptSaveOutput{}, err
+	}
+	script, created, err := s.Store.SaveScript(ctx, store.ScriptSave{
+		Name:         name,
+		Description:  strings.TrimSpace(in.Description),
+		Content:      in.Content,
+		OwnerTokenID: tokenID,
+		Now:          time.Now().Unix(),
+	})
+	if errors.Is(err, store.ErrScriptNotOwned) {
+		// 预检查与写入之间脚本被别的令牌抢先创建：用最新归属重新生成提示。
+		if current, getErr := s.Store.GetScriptByName(ctx, name); getErr == nil {
+			return ScriptSaveOutput{}, scriptOwnerError(current.Name, current.OwnerTokenID, tokenID)
+		}
+		return ScriptSaveOutput{}, err
+	}
+	if err != nil {
+		return ScriptSaveOutput{}, err
+	}
+	return ScriptSaveOutput{ID: script.ID, Name: script.Name, Created: created, Bytes: int64(len(in.Content))}, nil
+}
+
+func (s *Server) scriptDelete(ctx context.Context, in ScriptNameInput) (ScriptDeleteOutput, error) {
+	tokenID, ok := tokenIDFromContext(ctx)
+	if !ok {
+		return ScriptDeleteOutput{}, toolError("unauthorized")
+	}
+	name := strings.TrimSpace(in.Name)
+	script, err := s.Store.GetScriptByName(ctx, name)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ScriptDeleteOutput{}, fmt.Errorf("脚本 %q 不存在", name)
+		}
+		return ScriptDeleteOutput{}, err
+	}
+	if ownerErr := scriptOwnerError(script.Name, script.OwnerTokenID, tokenID); ownerErr != nil {
+		return ScriptDeleteOutput{}, ownerErr
+	}
+	if err = s.Store.DeleteScript(ctx, script.ID); err != nil {
+		return ScriptDeleteOutput{}, err
+	}
+	return ScriptDeleteOutput{Deleted: true}, nil
 }
 
 // scriptPlaceholder 匹配 {{key}}：key 限定为标识符，避免把 shell 的 ${} 与模板语法混在一起。

@@ -124,10 +124,23 @@ func (r *Runner) CleanupCommandOutputs(deleteIDs map[string]struct{}) (int, erro
 	return removed, cleanupErr
 }
 
-func SHQ(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
-func Script(command, cwd string, env map[string]string) string {
-	return commandScript(command, cwd, env, "")
+// envKeyPattern 限定合法的环境变量名。命令脚本里的 `export NAME=值` 只有值走 SHQ，
+// NAME 是裸拼接的（没有引号可用），所以键里出现分号、换行、$() 就会变成脚本语句本身。
+var envKeyPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// ValidateEnvKeys 校验环境变量名。放在这里而不是各调用方，是因为 commandScript 是
+// 远端脚本的唯一生成出口：在 Run 里校验一次，jobs、exec、脚本库以及将来新增的调用方
+// 就都被覆盖，不会出现「某条路径忘了校验」。
+func ValidateEnvKeys(env map[string]string) error {
+	for key := range env {
+		if !envKeyPattern.MatchString(key) {
+			return fmt.Errorf("环境变量名无效: %q（只允许字母、数字与下划线，且不能以数字开头）", key)
+		}
+	}
+	return nil
 }
+
+func SHQ(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
 
 func commandScript(command, cwd string, env map[string]string, trailerID string) string {
 	var b strings.Builder
@@ -259,6 +272,10 @@ func terminateSession(session *ssh.Session) {
 }
 
 func (r *Runner) Run(ctx context.Context, client *ssh.Client, command, cwd string, env map[string]string, opt Options) (Result, error) {
+	// 必须在建 session 之前拒绝：环境变量名会被裸拼进远端脚本，等执行到那一步就已经晚了。
+	if err := ValidateEnvKeys(env); err != nil {
+		return Result{}, err
+	}
 	if opt.Timeout <= 0 {
 		opt.Timeout = 60 * time.Second
 	}
