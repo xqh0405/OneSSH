@@ -60,7 +60,7 @@ func main() {
 		DisabledTools: cfg.DisabledTools,
 	})
 	defer mcpService.Close()
-	adminAuth := webapi.NewAdminAuth(cfg.AdminPassword, cfg.MasterKey, st)
+	adminAuth := webapi.NewAdminAuth(cfg.AdminPassword, cfg.MasterKey, st, cfg.TrustedProxies)
 	rotator := keyrotate.New(st, box, pool, mcpService.Files, mcpService.Exec)
 	adminAPI := webapi.NewAPI(st, box, pool, hosts, mcpService.Exec, mcpService.Files, mcpService.Jobs, mcpService.Monitor, memEngine, bus, rotator)
 

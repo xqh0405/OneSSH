@@ -1,6 +1,7 @@
 package oauthserver
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
@@ -195,6 +196,7 @@ func (s *Server) AuthorizationDecision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if input.Decision == "deny" {
+		s.auditDecision(request, "deny", input)
 		jsonResponse(w, http.StatusOK, map[string]string{"redirect_uri": authorizationRedirect(request, "", "access_denied", "管理员拒绝了授权")})
 		return
 	}
@@ -241,6 +243,10 @@ func (s *Server) AuthorizationDecision(w http.ResponseWriter, r *http.Request) {
 		oauthAPIError(w, http.StatusInternalServerError, "无法保存授权码")
 		return
 	}
+	// 授权决策是管理面最高价值的动作之一：一次点击就把执行权限交给第三方客户端，
+	// 所以必须留痕到人。写在发码成功之后——发码失败时并没有真的授权出去，
+	// 记一条 approve 只会在事后审计里制造假记录。
+	s.auditDecision(request, "approve", input)
 	jsonResponse(w, http.StatusOK, map[string]string{"redirect_uri": authorizationRedirect(request, plainCode, "", "")})
 }
 
@@ -431,4 +437,40 @@ func jsonResponse(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
+}
+
+// auditDecision 把一次 OAuth 授权决策写进审计。来源是管理员会话，没有令牌，
+// 所以 token 相关字段留空、操作者固定为「管理员」，与 REST 管理面保持一致。
+func (s *Server) auditDecision(request authorizationRequest, decision string, input authorizationDecision) {
+	if s.Store == nil {
+		return
+	}
+	detail, err := json.Marshal(map[string]any{
+		"client_id":      request.Client.ClientID,
+		"client_name":    request.Client.ClientName,
+		"client_uri":     request.Client.ClientURI,
+		"redirect_uri":   request.RedirectURI,
+		"decision":       decision,
+		"all_hosts":      input.AllHosts,
+		"manage_hosts":   input.ManageHosts,
+		"host_count":     len(input.HostIDs),
+		"disabled_tools": input.DisabledTools,
+	})
+	if err != nil {
+		return
+	}
+	action := "oauth.approve"
+	ok := true
+	if decision != "approve" {
+		action = "oauth.deny"
+		ok = false
+	}
+	_ = s.Store.AddAudit(context.Background(), store.Audit{
+		Ts:         store.NowAudit(),
+		TokenName:  sql.NullString{String: "管理员", Valid: true},
+		Source:     store.AuditSourceAdmin,
+		Tool:       action,
+		ParamsJSON: string(detail),
+		OK:         ok,
+	})
 }

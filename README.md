@@ -38,7 +38,7 @@
 - **凭据不出网关。** 私钥和密码由 32 字节主密钥经 AES-256-GCM 加密存储，只在建立 SSH 连接时解密，Agent 永远拿不到明文。
 - **权限可收敛。** 每个令牌绑定一组主机；执行权限与主机配置管理权限彼此独立，默认关闭后者。
 - **随时可撤销。** 令牌是网关侧的一行记录，删掉即失效，不需要登录每台机器轮换 `authorized_keys`。
-- **全程留痕。** 每次调用、每次权限拒绝都写审计；`exec`、`exec_many` 与 `job_start` 另有逐次命令记录，可查看真实退出码和 stdout / stderr。文件正文和编辑内容只记长度摘要。
+- **全程留痕。** 每次调用、每次权限拒绝都写审计；管理面的一举一动同样入库（改主机、签发或删除令牌、**读取私钥明文**、轮换主机密钥、OAuth 授权决策、登录成功与失败、文件下载、打开终端），审计里用 `source` 区分「人」与「Agent」；`exec`、`exec_many` 与 `job_start` 另有逐次命令记录，可查看真实退出码和 stdout / stderr。文件正文和编辑内容只记长度摘要。
 
 对 Agent 侧则是一个标准 MCP 服务：`exec`、`file_read`、`file_edit`、`grep`、`find`、`script_run`、`memory_remember`、`memory_recall` 等工具开箱即用；常用运维脚本存在网关脚本库里一次写、反复跑，运维事实按主机跨会话持久保存。
 
@@ -149,7 +149,7 @@ flowchart LR
 | **监控** | Linux CPU、内存、负载、磁盘指标采集，保留 7 天 |
 | **记忆** | 每台主机独立 bank + 全局 bank；FTS5、重要度与时近度混合召回，可选 OpenAI 兼容语义向量 |
 | **控制台** | React 管理界面、记忆筛选与删除、SSE 实时活动流、Ghostty Web 浏览器终端 |
-| **审计** | 结构化审计记录，保留调用令牌名称与 ID；文件正文与编辑内容只留长度摘要 |
+| **审计** | 结构化审计记录，保留调用令牌名称与 ID，并按来源区分 MCP 调用 / 管理员会话 / 令牌上传；管理面写操作与敏感读操作全量入库；文件正文与编辑内容只留长度摘要 |
 
 ## MCP 接入
 
@@ -362,8 +362,9 @@ WebUI 的文件页用的是同一条接口，只是它把 `path` 放在表单字
 |---|:---:|---|---|
 | `ONESSH_MASTER_KEY` | * | — | 64 位十六进制字符串，即 32 字节主密钥 |
 | `ONESSH_MASTER_KEY_FILE` | * | — | 主密钥文件路径，内容同上（允许首尾空白与换行）；适合 Docker secrets、systemd credential 等只读文件注入，避免明文出现在环境变量 |
-| `ONESSH_ADMIN_PASSWORD` | ✅ | — | WebUI 管理员密码 |
+| `ONESSH_ADMIN_PASSWORD` | ✅ | — | WebUI 管理员密码，至少 12 个字符（启动时校验：这是进入全部主机配置与凭据的唯一凭据） |
 | `ONESSH_LISTEN` | | `:8866` | HTTP 监听地址 |
+| `ONESSH_TRUSTED_PROXIES` | | — | 允许透传 `X-Forwarded-For` 的来源网段（逗号分隔的 CIDR 或 IP，如 `10.0.0.0/8,127.0.0.1`）。**放在反向代理后面必须设置**，否则所有请求的来源都是代理地址，登录限速会退化成全局共享一个额度；不设置时不采信任何转发头，客户端无法靠伪造这个头绕过限速 |
 | `ONESSH_PUBLIC_URL` | | 按请求推导 | 对外访问来源，如 `https://ssh.example.com`；生产 OAuth 部署应显式设置，同时决定是否发布 MCP 服务器图标 |
 | `ONESSH_DATA_DIR` | | `/data` | SQLite 与 artifact 数据目录 |
 | `ONESSH_POLL_INTERVAL` | | `60` | 监控轮询秒数，设为 `0` 关闭；单轮最多并发采样 5 台，上一轮未结束时跳过新一轮 |
@@ -448,11 +449,11 @@ python3 internal/mcpserver/apps/preview/fixtures/generate.py
 <details>
 <summary><b>四主机端到端测试</b></summary>
 
-完整 E2E 会拉起 OneSSH、两个带 `rg` / `fd` 的 OpenSSH 容器、一个刻意不装搜索二进制的容器，以及一个将 `/tmp` 挂载为 `noexec` 的容器。测试固定使用管理员密码 `test123`，并通过管理 API 创建 `ssh1`、`ssh2`、`ssh-no-tools`、`ssh-noexec` 和测试令牌：
+完整 E2E 会拉起 OneSSH、两个带 `rg` / `fd` 的 OpenSSH 容器、一个刻意不装搜索二进制的容器，以及一个将 `/tmp` 挂载为 `noexec` 的容器。测试固定使用管理员密码 `test-password-12345`，并通过管理 API 创建 `ssh1`、`ssh2`、`ssh-no-tools`、`ssh-noexec` 和测试令牌：
 
 ```sh
 export ONESSH_MASTER_KEY="$(openssl rand -hex 32)"
-export ONESSH_ADMIN_PASSWORD='test123'
+export ONESSH_ADMIN_PASSWORD='test-password-12345'
 docker compose -f docker-compose.yml -f docker-compose.test.yml down -v
 docker compose -f docker-compose.yml -f docker-compose.test.yml up -d --build
 ONESSH_URL=http://localhost:8866/mcp \

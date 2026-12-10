@@ -131,7 +131,7 @@ func TestSFTPUploadStreamsLargeFile(t *testing.T) {
 	manager := files.New(pool, execRunner)
 	t.Cleanup(manager.Clients.Close)
 	api := NewAPI(st, box, pool, hosts, execRunner, manager, nil, nil, memoryx.New(st, memoryx.EmbeddingConfig{}), nil, nil)
-	auth := NewAdminAuth("pw", bytes.Repeat([]byte{1}, 32), st)
+	auth := NewAdminAuth("pw", bytes.Repeat([]byte{1}, 32), st, nil)
 	server := httptest.NewServer(auth.Require(api.Handler()))
 	t.Cleanup(server.Close)
 

@@ -94,6 +94,32 @@ func TestOAuthAuthorizationCodeFlowPreservesPermissionsAndAudience(t *testing.T)
 		t.Fatalf("回调参数异常: %s", decision.RedirectURI)
 	}
 
+	// 授权决策必须留痕：一次点击就把执行权限交给第三方客户端，事后要能回答
+	// 「谁在什么时候把哪些主机交给了哪个客户端」。
+	records, err := st.ListAudit(ctx, nil, nil, nil, nil, 0, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var approved bool
+	for _, record := range records {
+		if record.Tool != "oauth.approve" {
+			continue
+		}
+		approved = true
+		if record.Source != store.AuditSourceAdmin {
+			t.Fatalf("授权审计来源 = %q", record.Source)
+		}
+		if !strings.Contains(record.ParamsJSON, registered.ClientID) {
+			t.Fatalf("授权审计缺少客户端标识: %s", record.ParamsJSON)
+		}
+		if !strings.Contains(record.ParamsJSON, `"decision":"approve"`) {
+			t.Fatalf("授权审计缺少决策结果: %s", record.ParamsJSON)
+		}
+	}
+	if !approved {
+		t.Fatal("授权决策未写审计")
+	}
+
 	form := url.Values{
 		"grant_type":    {"authorization_code"},
 		"client_id":     {registered.ClientID},

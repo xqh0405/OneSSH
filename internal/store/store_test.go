@@ -14,7 +14,7 @@ import (
 )
 
 // migrationCount 是当前迁移条数。新增迁移时只改这里，避免六个用例各改一遍字面量。
-const migrationCount = 19
+const migrationCount = 20
 
 func TestOpenCreatesSchema(t *testing.T) {
 	s, err := Open(t.TempDir())

@@ -242,7 +242,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       ONESSH_MASTER_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-      ONESSH_ADMIN_PASSWORD: test123
+      ONESSH_ADMIN_PASSWORD: test-password-12345
       ONESSH_URL: http://localhost:8866/mcp
     steps:
       - name: Check out repository

@@ -202,7 +202,7 @@ func TestEndToEnd(t *testing.T) {
 	base := strings.TrimSuffix(url, "/mcp")
 	jar, _ := cookiejar.New(nil)
 	admin := &http.Client{Jar: jar, Timeout: 30 * time.Second}
-	request[map[string]bool](t, admin, http.MethodPost, base+"/api/v1/login", map[string]string{"password": "test123"})
+	request[map[string]bool](t, admin, http.MethodPost, base+"/api/v1/login", map[string]string{"password": "test-password-12345"})
 	createHost := func(name string) hostView {
 		return request[hostView](t, admin, http.MethodPost, base+"/api/v1/hosts", map[string]any{"name": name, "addr": name, "port": 2222, "username": "test", "auth_type": "password", "password": "pass", "monitor_enabled": true})
 	}

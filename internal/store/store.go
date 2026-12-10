@@ -70,6 +70,9 @@ var migration0018 string
 //go:embed migrations/0019_script_owner.sql
 var migration0019 string
 
+//go:embed migrations/0020_audit_source.sql
+var migration0020 string
+
 type Store struct {
 	DB      *sql.DB
 	writeMu sync.Mutex
@@ -161,6 +164,7 @@ func migrate(db *sql.DB) error {
 		{version: 17, sql: migration0017},
 		{version: 18, sql: migration0018},
 		{version: 19, sql: migration0019},
+		{version: 20, sql: migration0020},
 	} {
 		if err := applyMigration(db, m); err != nil {
 			return fmt.Errorf("版本 %d: %w", m.version, err)

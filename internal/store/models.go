@@ -107,9 +107,11 @@ type Job struct {
 }
 
 type Audit struct {
-	ID, Ts               int64
-	TokenID              sql.NullInt64
-	TokenName            sql.NullString
+	ID, Ts    int64
+	TokenID   sql.NullInt64
+	TokenName sql.NullString
+	// Source 区分审计来源：mcp = Agent 工具调用，admin = 管理员会话，token = 令牌走管理面端点。
+	Source               string
 	Tool                 string
 	Host                 sql.NullString
 	ParamsJSON           string
@@ -118,6 +120,13 @@ type Audit struct {
 	ExitCode             sql.NullInt64
 	DurationMS, BytesOut int64
 }
+
+// 审计来源常量。写审计时按调用方选择，读审计时前端据此区分「人」与「Agent」。
+const (
+	AuditSourceMCP   = "mcp"
+	AuditSourceAdmin = "admin"
+	AuditSourceToken = "token"
+)
 
 // CommandRun 是一条用户可见的远程命令执行记录。host/token 名称与 ID 同时快照，
 // 避免主机或令牌删除、ID 复用后历史归属发生漂移。

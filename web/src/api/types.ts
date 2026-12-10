@@ -121,6 +121,8 @@ export type Audit = {
   Ts: number
   TokenID: { Int64: number; Valid: boolean }
   TokenName: { String: string; Valid: boolean }
+  /** 审计来源：mcp = Agent 工具调用，admin = 管理员会话，token = 令牌走管理面端点 */
+  Source?: 'mcp' | 'admin' | 'token' | string
   Tool: string
   Host: { String: string; Valid: boolean }
   ParamsJSON: string

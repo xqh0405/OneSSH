@@ -40,7 +40,7 @@ func newUploadTestServer(t *testing.T) (*store.Store, int64, int64, http.Handler
 		t.Fatal(err)
 	}
 	api := NewAPI(st, box, pool, hosts, nil, nil, nil, nil, memoryx.New(st, memoryx.EmbeddingConfig{}), nil, nil)
-	auth := NewAdminAuth("pw", bytes.Repeat([]byte{1}, 32), st)
+	auth := NewAdminAuth("pw", bytes.Repeat([]byte{1}, 32), st, nil)
 	return st, webHost.ID, dbHost.ID, auth.Require(api.Handler())
 }
 

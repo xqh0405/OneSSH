@@ -22,9 +22,13 @@ func (s *Store) AddAudit(ctx context.Context, a Audit) error {
 		}
 		runIDs = string(encoded)
 	}
+	source := a.Source
+	if source == "" {
+		source = AuditSourceMCP
+	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO audit(ts,token_id,token_name,tool,host,params_json,command_run_ids_json,ok,exit_code,duration_ms,bytes_out) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, a.Ts, nullInt(a.TokenID), nullString(a.TokenName), a.Tool, nullString(a.Host), a.ParamsJSON, runIDs, boolInt(a.OK), nullInt(a.ExitCode), a.DurationMS, a.BytesOut)
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO audit(ts,token_id,token_name,source,tool,host,params_json,command_run_ids_json,ok,exit_code,duration_ms,bytes_out) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, a.Ts, nullInt(a.TokenID), nullString(a.TokenName), source, a.Tool, nullString(a.Host), a.ParamsJSON, runIDs, boolInt(a.OK), nullInt(a.ExitCode), a.DurationMS, a.BytesOut)
 	return err
 }
 
@@ -44,7 +48,7 @@ func (s *Store) ListAudit(ctx context.Context, tokenIDs []int64, hosts, tools []
 	if err := validateAuditFilterCount("工具", len(tools)); err != nil {
 		return nil, err
 	}
-	q := `SELECT id,ts,token_id,token_name,tool,host,params_json,command_run_ids_json,ok,exit_code,duration_ms,bytes_out FROM audit WHERE 1=1`
+	q := `SELECT id,ts,token_id,token_name,source,tool,host,params_json,command_run_ids_json,ok,exit_code,duration_ms,bytes_out FROM audit WHERE 1=1`
 	args := []any{}
 	if len(tokenIDs) > 0 {
 		// 迁移前的 ID 可能已被复用；当前令牌存在时，只接受写入时已快照其名称的记录。
@@ -98,7 +102,7 @@ func (s *Store) ListAudit(ctx context.Context, tokenIDs []int64, hosts, tools []
 		var a Audit
 		var ok int
 		var runIDs sql.NullString
-		if err := rows.Scan(&a.ID, &a.Ts, &a.TokenID, &a.TokenName, &a.Tool, &a.Host, &a.ParamsJSON, &runIDs, &ok, &a.ExitCode, &a.DurationMS, &a.BytesOut); err != nil {
+		if err := rows.Scan(&a.ID, &a.Ts, &a.TokenID, &a.TokenName, &a.Source, &a.Tool, &a.Host, &a.ParamsJSON, &runIDs, &ok, &a.ExitCode, &a.DurationMS, &a.BytesOut); err != nil {
 			return nil, err
 		}
 		if runIDs.Valid {

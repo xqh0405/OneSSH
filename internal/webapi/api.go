@@ -98,7 +98,8 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("POST /sftp/{hostID}/upload", a.sftpUpload)
 	mux.HandleFunc("GET /events", a.sse)
 	mux.HandleFunc("GET /ws/terminal", a.terminal)
-	return mux
+	// 审计包在最外层，覆盖这里注册的全部接口；新增路由不必再记得单独写审计。
+	return a.auditMutations(mux)
 }
 func jsonOut(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")

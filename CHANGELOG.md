@@ -4,8 +4,17 @@
 
 ## [未发布]
 
+### 变更（升级前请读）
+
+- **`ONESSH_ADMIN_PASSWORD` 现在至少 12 个字符**，不足时启动直接失败并说明原因。管理员口令是进入全部主机配置与凭据的唯一凭据，短口令配上在线爆破就是一道纸门。升级前先确认现有口令长度，否则容器会起不来。
+- **反代部署建议设置 `ONESSH_TRUSTED_PROXIES`**。登录限速按来源地址计数；不设置时只认直连对端，放在 nginx 后面会让所有请求共用代理的一个额度。该变量同时决定 `X-Forwarded-For` 是否被采信——不设置时任何客户端都无法靠伪造这个头绕过限速。
+
 ### 新增
 
+- 管理面操作审计：`/api/v1` 下的写操作（`POST`/`PUT`/`PATCH`/`DELETE`）以及敏感读操作（文件下载、打开 Web 终端）全部入库。审计记录新增 `source` 字段区分来源：`mcp` 为 Agent 工具调用，`admin` 为管理员会话，`token` 为令牌走管理面上传端点。此前管理面改主机、签发令牌、读取私钥明文、轮换主机密钥都不留痕。
+- OAuth 授权决策审计：`oauth.approve` / `oauth.deny` 记录客户端标识、名称、回调地址、授权范围与是否给出主机管理权限——这是把执行权限交给第三方客户端的那一下点击。
+- 登录审计：成功与失败都记 `POST /login`，含来源地址与结果，不记口令（也不记长度）。被限速的请求不写审计，避免攻击者用高频请求撑爆审计表。
+- 管理登录失败限速：同一来源连续失败到第 5 次开始退避（15 秒起步翻倍，上限 15 分钟），成功后清零；状态放内存，来源地址可按 `ONESSH_TRUSTED_PROXIES` 采信 `X-Forwarded-For`。
 - 脚本库：新增 `scripts` 工具组与 `script_save` / `script_list` / `script_get` / `script_delete` / `script_run`。脚本按名字存在网关里（同名覆盖并保留 id），`script_run` 渲染 `{{参数}}` 占位后通过 stdin 执行，解释器按 shebang 推断、没有 shebang 用 bash；与 `exec` 一样生成 `run_id` 并写入命令记录。WebUI 新增「脚本」页，REST 提供 `GET/POST /api/v1/scripts` 与 `GET/PUT/DELETE /api/v1/scripts/{id}`。脚本正文在审计中只记长度；正文上限 256KiB。
 - `exec` 新增 `stdin` / `stdin_encoding`：脚本或文件内容走 SSH 数据通道，远端用 `bash -s`、`cat > 文件` 等方式接收，避免把内容拼进 `command` 后与引号、变量展开、反斜杠反复搏斗；`base64` 可传二进制，上限 4MiB。
 - `file_write` 新增 `append`：追加写入而不截断已有内容，用于分段写长脚本；追加路径不做临时文件 + rename，结果中 `appended=true`，此时 `sha256` 是本次片段摘要。
@@ -14,6 +23,7 @@
 
 ### 修复
 
+- 管理员口令比较改为先压成定长摘要（SHA-256）再常量时间比较：`subtle.ConstantTimeCompare` 在长度不等时立即返回，直接比原文等于把口令长度泄露给计时侧信道。
 - 主机命令脚本的环境变量名统一校验：`job_start` 的 `env` **键**此前是裸拼进远端 `export` 行的，键里出现分号、换行或 `$()` 就会被当成脚本语句执行（如 `{"X=1; touch /tmp/pwned #":"v"}`）。现在校验下沉到 `execx.Run` 这个唯一出口，`job_start`、`exec`、脚本库以及后续新增的调用方一并覆盖；`session_env` 改用同一套校验，不再各写一份正则。
 - 脚本库加归属：`scripts` 表新增 `owner_token_id`，MCP 侧只有创建脚本的令牌能覆盖或删除它。此前 `script_save` / `script_delete` 没有任何权限校验，任一令牌都能改写管理员常用脚本，等另一个令牌在核心主机上 `script_run` 时执行它的代码（跨令牌投毒）。管理员在控制台维护的脚本与升级前遗留的共享脚本对 MCP 侧只读；`script_list` 新增 `editable` 字段，标出当前令牌能改哪几份。
 - 脚本归属在管理端编辑时保持不变：`SaveScript` 的同名 upsert 只更新正文与说明，不改 `owner_token_id`，避免一次控制台编辑就把令牌创建的脚本变成人人可改。

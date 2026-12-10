@@ -18,7 +18,7 @@ func TestLoadMasterKeyFromFile(t *testing.T) {
 	}
 	t.Setenv("ONESSH_MASTER_KEY", "")
 	t.Setenv("ONESSH_MASTER_KEY_FILE", path)
-	t.Setenv("ONESSH_ADMIN_PASSWORD", "pw")
+	t.Setenv("ONESSH_ADMIN_PASSWORD", "test-password-1")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +35,7 @@ func TestLoadRejectsBothMasterKeySources(t *testing.T) {
 	}
 	t.Setenv("ONESSH_MASTER_KEY", strings.Repeat("ab", 32))
 	t.Setenv("ONESSH_MASTER_KEY_FILE", path)
-	t.Setenv("ONESSH_ADMIN_PASSWORD", "pw")
+	t.Setenv("ONESSH_ADMIN_PASSWORD", "test-password-1")
 	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "只能设置其一") {
 		t.Fatalf("同时设置两种主密钥来源时应报错，实际 err = %v", err)
 	}
@@ -44,7 +44,7 @@ func TestLoadRejectsBothMasterKeySources(t *testing.T) {
 func TestLoadMasterKeyFileMissing(t *testing.T) {
 	t.Setenv("ONESSH_MASTER_KEY", "")
 	t.Setenv("ONESSH_MASTER_KEY_FILE", filepath.Join(t.TempDir(), "missing.key"))
-	t.Setenv("ONESSH_ADMIN_PASSWORD", "pw")
+	t.Setenv("ONESSH_ADMIN_PASSWORD", "test-password-1")
 	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "读取 ONESSH_MASTER_KEY_FILE") {
 		t.Fatalf("缺少文件时应报错，实际 err = %v", err)
 	}
@@ -57,7 +57,7 @@ func TestLoadMasterKeyFileInvalidContent(t *testing.T) {
 	}
 	t.Setenv("ONESSH_MASTER_KEY", "")
 	t.Setenv("ONESSH_MASTER_KEY_FILE", path)
-	t.Setenv("ONESSH_ADMIN_PASSWORD", "pw")
+	t.Setenv("ONESSH_ADMIN_PASSWORD", "test-password-1")
 	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "必须是 64 位十六进制字符串") {
 		t.Fatalf("文件内容非法时应报错，实际 err = %v", err)
 	}
@@ -113,7 +113,7 @@ func TestLoadSearchHelperMode(t *testing.T) {
 func TestLoadMCPAppsSwitch(t *testing.T) {
 	base := map[string]string{
 		"ONESSH_MASTER_KEY":     strings.Repeat("ab", 32),
-		"ONESSH_ADMIN_PASSWORD": "pw",
+		"ONESSH_ADMIN_PASSWORD": "test-password-1",
 	}
 	cases := []struct {
 		value   string
@@ -170,4 +170,55 @@ func TestLoadParsesDisabledToolGroups(t *testing.T) {
 			t.Fatalf("非法值错误 = %v", err)
 		}
 	})
+}
+
+func TestLoadRejectsShortAdminPassword(t *testing.T) {
+	t.Setenv("ONESSH_MASTER_KEY", strings.Repeat("01", 32))
+	t.Setenv("ONESSH_ADMIN_PASSWORD", strings.Repeat("a", MinAdminPasswordLength-1))
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "至少") {
+		t.Fatalf("短口令应被拒绝，实际 err = %v", err)
+	}
+	// 按字符而不是字节计数：中文口令不该因为 UTF-8 多字节而被误判
+	t.Setenv("ONESSH_ADMIN_PASSWORD", strings.Repeat("密", MinAdminPasswordLength))
+	if _, err = Load(); err != nil {
+		t.Fatalf("足长的中文口令应被接受: %v", err)
+	}
+}
+
+func TestLoadParsesTrustedProxies(t *testing.T) {
+	t.Setenv("ONESSH_MASTER_KEY", strings.Repeat("01", 32))
+	t.Setenv("ONESSH_ADMIN_PASSWORD", "test-password-1")
+
+	t.Setenv("ONESSH_TRUSTED_PROXIES", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.TrustedProxies) != 0 {
+		t.Fatalf("空值应表示不信任任何代理，得到 %d 条", len(cfg.TrustedProxies))
+	}
+
+	t.Setenv("ONESSH_TRUSTED_PROXIES", "10.0.0.0/8, 192.168.1.5 ,::1/128")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.TrustedProxies) != 3 {
+		t.Fatalf("解析出 %d 条，期望 3", len(cfg.TrustedProxies))
+	}
+	if !cfg.TrustedProxies[0].Contains([]byte{10, 1, 2, 3}) {
+		t.Fatal("10.0.0.0/8 未覆盖 10.1.2.3")
+	}
+	// 单个 IP 按 /32 处理
+	if !cfg.TrustedProxies[1].Contains([]byte{192, 168, 1, 5}) {
+		t.Fatal("单个 IP 未按 /32 解析")
+	}
+
+	for _, invalid := range []string{"not-a-cidr", "10.0.0.0/33", "1.2.3.4/abc"} {
+		t.Setenv("ONESSH_TRUSTED_PROXIES", invalid)
+		if _, err = Load(); err == nil || !strings.Contains(err.Error(), "ONESSH_TRUSTED_PROXIES") {
+			t.Fatalf("%q 应报错，实际 err = %v", invalid, err)
+		}
+	}
 }
