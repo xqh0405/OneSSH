@@ -15,16 +15,25 @@ import (
 )
 
 const (
-	supportedScope  = "mcp"
-	codeLifetime    = 5 * time.Minute
-	tokenLifetime   = time.Hour
-	refreshLifetime = 30 * 24 * time.Hour
+	// maxOAuthClients 限制已注册客户端总量：动态注册匿名开放，没有上限时
+	// 任何人都能靠循环调用把库填满。
+	maxOAuthClients = 1000
+	// clientPruneAfter 之后仍没有任何令牌的客户端会被清理。
+	clientPruneAfter = 7 * 24 * time.Hour
+	supportedScope   = "mcp"
+	codeLifetime     = 5 * time.Minute
+	tokenLifetime    = time.Hour
+	refreshLifetime  = 30 * 24 * time.Hour
 )
 
 type Server struct {
 	Store     *store.Store
 	PublicURL string
 	now       func() time.Time
+	// trustedProxies 决定注册限速按哪个地址计数；为空时只认直连对端。
+	trustedProxies []*net.IPNet
+	// registerLimiter 限制动态注册的频率：这是个无认证的公开写入口。
+	registerLimiter *windowLimiter
 }
 
 type authorizationRequest struct {
@@ -37,7 +46,7 @@ type authorizationRequest struct {
 	CodeChallenge string
 }
 
-func New(st *store.Store, publicURL string) (*Server, error) {
+func New(st *store.Store, publicURL string, trustedProxies []*net.IPNet) (*Server, error) {
 	publicURL = strings.TrimRight(strings.TrimSpace(publicURL), "/")
 	if publicURL != "" {
 		u, err := url.Parse(publicURL)
@@ -49,7 +58,13 @@ func New(st *store.Store, publicURL string) (*Server, error) {
 		u.Path = ""
 		publicURL = u.String()
 	}
-	return &Server{Store: st, PublicURL: publicURL, now: time.Now}, nil
+	return &Server{
+		Store:           st,
+		PublicURL:       publicURL,
+		now:             time.Now,
+		trustedProxies:  trustedProxies,
+		registerLimiter: newWindowLimiter(registerLimit, registerWindow),
+	}, nil
 }
 
 func (s *Server) BaseURL(r *http.Request) string {

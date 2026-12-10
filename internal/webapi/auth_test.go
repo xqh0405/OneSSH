@@ -3,7 +3,6 @@ package webapi
 import (
 	"bytes"
 	"context"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -223,43 +222,6 @@ func TestAdminLoginSuccessResetsLimiter(t *testing.T) {
 	}
 }
 
-func TestClientIPHonorsForwardedForOnlyFromTrustedProxy(t *testing.T) {
-	_, network, err := net.ParseCIDR("10.0.0.0/8")
-	if err != nil {
-		t.Fatal(err)
-	}
-	trusted := NewAdminAuth("pw", bytes.Repeat([]byte{1}, 32), nil, []*net.IPNet{network})
-	untrusted := NewAdminAuth("pw", bytes.Repeat([]byte{1}, 32), nil, nil)
-	cases := []struct {
-		name      string
-		auth      *AdminAuth
-		remote    string
-		forwarded string
-		want      string
-	}{
-		{name: "受信代理透传真实来源", auth: trusted, remote: "10.1.2.3:1000", forwarded: "203.0.113.9, 10.1.2.3", want: "203.0.113.9"},
-		{name: "受信代理未带头", auth: trusted, remote: "10.1.2.3:1000", want: "10.1.2.3"},
-		{name: "多级代理跳过受信网段", auth: trusted, remote: "10.1.2.3:1000", forwarded: "203.0.113.9, 10.9.9.9, 10.1.2.3", want: "203.0.113.9"},
-		{name: "无法解析的转发地址退回对端", auth: trusted, remote: "10.1.2.3:1000", forwarded: "garbage", want: "10.1.2.3"},
-		{name: "非受信对端伪造转发头无效", auth: untrusted, remote: "198.51.100.7:1000", forwarded: "1.1.1.1", want: "198.51.100.7"},
-		{name: "对端在受信网段但不带端口", auth: trusted, remote: "10.1.2.3", forwarded: "203.0.113.9", want: "203.0.113.9"},
-	}
-	for _, test := range cases {
-		t.Run(test.name, func(t *testing.T) {
-			request := httptest.NewRequest(http.MethodPost, "/api/v1/login", nil)
-			request.RemoteAddr = test.remote
-			if test.forwarded != "" {
-				request.Header.Set("X-Forwarded-For", test.forwarded)
-			}
-			if got := test.auth.clientIP(request); got != test.want {
-				t.Fatalf("clientIP = %q，期望 %q", got, test.want)
-			}
-		})
-	}
-}
-
-// 口令比较必须先压成定长摘要：ConstantTimeCompare 在长度不等时立即返回，
-// 直接比原文等于把口令长度泄露给计时侧信道。
 func TestPasswordDigestHidesLength(t *testing.T) {
 	short := passwordDigest("a")
 	long := passwordDigest("a-very-long-password-value")

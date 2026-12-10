@@ -52,7 +52,7 @@ func main() {
 	hosts := hostmanager.New(st, box, pool)
 	bus := events.New()
 	// oauthService 先建：它会校验并规范化 ONESSH_PUBLIC_URL，MCP 的 serverInfo 图标直接复用该结果
-	oauthService, err := oauthserver.New(st, cfg.PublicURL)
+	oauthService, err := oauthserver.New(st, cfg.PublicURL, cfg.TrustedProxies)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -64,6 +64,7 @@ func main() {
 		MCPApps:          cfg.MCPApps,
 		DisabledTools:    cfg.DisabledTools,
 		AllowDestructive: cfg.AllowDestructive,
+		AuditRetention:   time.Duration(cfg.AuditRetentionDays) * 24 * time.Hour,
 	})
 	defer mcpService.Close()
 	adminAuth := webapi.NewAdminAuth(cfg.AdminPassword, cfg.MasterKey, st, cfg.TrustedProxies)

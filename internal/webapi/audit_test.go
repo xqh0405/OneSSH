@@ -2,7 +2,6 @@ package webapi
 
 import (
 	"context"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -228,24 +227,6 @@ func TestAuditMutationsToleratesMissingStore(t *testing.T) {
 	}
 }
 
-func TestTrustedIP(t *testing.T) {
-	_, network, err := net.ParseCIDR("10.0.0.0/8")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !trustedIP(net.ParseIP("10.1.2.3"), []*net.IPNet{network}) {
-		t.Fatal("网段内的地址应被信任")
-	}
-	if trustedIP(net.ParseIP("11.1.2.3"), []*net.IPNet{network}) {
-		t.Fatal("网段外的地址不应被信任")
-	}
-	if trustedIP(net.ParseIP("10.1.2.3"), nil) {
-		t.Fatal("空列表不应信任任何地址")
-	}
-}
-
-// 归档的语义是「断开连接、停止监控、对令牌与界面不再可见」，
-// 文件浏览、下载与终端都不能成为它的后门。
 func TestArchivedHostIsUnreachableFromWebSurfaces(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()

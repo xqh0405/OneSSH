@@ -31,7 +31,7 @@ func newPollTestManager(t *testing.T, hostCount int, sample sampleFunc) *Manager
 			t.Fatal(err)
 		}
 	}
-	manager := New(st, nil, nil, 0)
+	manager := New(st, nil, nil, 0, 0)
 	manager.sample = sample
 	return manager
 }

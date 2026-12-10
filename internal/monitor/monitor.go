@@ -44,16 +44,18 @@ type Manager struct {
 	Pool     *sshpool.Pool
 	Exec     *execx.Runner
 	interval time.Duration
-	mu       sync.Mutex
-	previous map[int64]CPU
-	cancel   context.CancelFunc
-	pollMu   sync.Mutex
-	polling  bool
-	sample   sampleFunc
+	// auditRetention 是审计记录的保留时长；0 表示永久保留。
+	auditRetention time.Duration
+	mu             sync.Mutex
+	previous       map[int64]CPU
+	cancel         context.CancelFunc
+	pollMu         sync.Mutex
+	polling        bool
+	sample         sampleFunc
 }
 
-func New(st *store.Store, p *sshpool.Pool, e *execx.Runner, interval time.Duration) *Manager {
-	return &Manager{Store: st, Pool: p, Exec: e, interval: interval, previous: make(map[int64]CPU)}
+func New(st *store.Store, p *sshpool.Pool, e *execx.Runner, interval time.Duration, auditRetention time.Duration) *Manager {
+	return &Manager{Store: st, Pool: p, Exec: e, interval: interval, auditRetention: auditRetention, previous: make(map[int64]CPU)}
 }
 func (m *Manager) Start(ctx context.Context) {
 	ctx, m.cancel = context.WithCancel(ctx)

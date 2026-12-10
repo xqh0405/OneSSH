@@ -36,7 +36,7 @@ func TestRealFreshMetrics(t *testing.T) {
 	}
 	pool := sshpool.New(st, box)
 	defer pool.Close()
-	m := New(st, pool, execx.New(data, execx.CommandPolicy{}), 0)
+	m := New(st, pool, execx.New(data, execx.CommandPolicy{}), 0, 0)
 	snap, err := m.Fresh(ctx, h)
 	if err != nil {
 		t.Fatal(err)

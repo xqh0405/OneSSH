@@ -24,7 +24,7 @@ func newTestServer(t *testing.T) (*Server, *store.Store) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	server, err := New(st, "http://localhost:8866")
+	server, err := New(st, "http://localhost:8866", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

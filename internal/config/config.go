@@ -31,6 +31,8 @@ type Config struct {
 	SearchHelper    bool
 	MCPApps         bool
 	DisabledTools   toolgroups.Disabled
+	// AuditRetentionDays 是审计记录的保留天数，0 表示永久保留。
+	AuditRetentionDays int
 	// AllowDestructive 关闭破坏性命令护栏（rm / dd / shutdown 等）。默认关闭拦截开关，
 	// 也就是默认拦截；需要让 Agent 做清理类操作时由运维显式打开。
 	AllowDestructive bool
@@ -97,6 +99,11 @@ func Load() (Config, error) {
 		return cfg, fmt.Errorf("ONESSH_DISABLED_TOOLS %w", err)
 	}
 	cfg.DisabledTools = disabled
+	days, err := strconv.Atoi(envDefault("ONESSH_AUDIT_RETENTION_DAYS", "180"))
+	if err != nil || days < 0 {
+		return cfg, errors.New("ONESSH_AUDIT_RETENTION_DAYS 必须是非负整数（0 表示永久保留）")
+	}
+	cfg.AuditRetentionDays = days
 	switch envDefault("ONESSH_DESTRUCTIVE_COMMANDS", "block") {
 	case "block":
 		cfg.AllowDestructive = false

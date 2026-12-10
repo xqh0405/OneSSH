@@ -116,6 +116,22 @@ func (s *Store) ListAudit(ctx context.Context, tokenIDs []int64, hosts, tools []
 	return out, rows.Err()
 }
 
+// DeleteAuditBefore 删掉 cutoff 之前的审计记录。保留策略由运维决定（默认 180 天，
+// 0 表示永久保留）：审计表是只增长的表，没有清理就等于把磁盘当无限资源用。
+func (s *Store) DeleteAuditBefore(ctx context.Context, cutoff int64) (int64, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	result, err := s.DB.ExecContext(ctx, `DELETE FROM audit WHERE ts<?`, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	removed, err := result.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	return removed, nil
+}
+
 func (s *Store) ListAuditTools(ctx context.Context) ([]string, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT tool FROM audit WHERE tool<>'' ORDER BY tool`)
 	if err != nil {

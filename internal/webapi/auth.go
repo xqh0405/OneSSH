@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"onessh/internal/clientip"
 	"onessh/internal/store"
 	"onessh/internal/toolgroups"
 )
@@ -90,7 +91,7 @@ func passwordDigest(value string) [32]byte {
 }
 
 func (a *AdminAuth) Login(w http.ResponseWriter, r *http.Request) {
-	client := a.clientIP(r)
+	client := clientip.Resolve(r, a.trustedProxies)
 	if wait := a.limiter.retryAfter(client); wait > 0 {
 		seconds := int(wait.Seconds()) + 1
 		w.Header().Set("Retry-After", strconv.Itoa(seconds))
@@ -134,7 +135,7 @@ func (a *AdminAuth) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeAdminAudit(a.store, adminActorName, 0, "POST /login", loginAuditDetail(client, "ok"), true, 0)
-	http.SetCookie(w, &http.Cookie{Name: adminSessionCookie, Value: a.signSession(sessionID, exp), Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: requestIsHTTPS(r, a.trustedProxies), MaxAge: int(adminSessionTTL.Seconds())})
+	http.SetCookie(w, &http.Cookie{Name: adminSessionCookie, Value: a.signSession(sessionID, exp), Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: clientip.IsHTTPS(r, a.trustedProxies), MaxAge: int(adminSessionTTL.Seconds())})
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]bool{"ok": true})
 }
@@ -145,7 +146,7 @@ func (a *AdminAuth) Logout(w http.ResponseWriter, r *http.Request) {
 	if id, _, ok := a.parseSessionCookie(r); ok && a.store != nil {
 		_ = a.store.DeleteAdminSession(r.Context(), id)
 	}
-	http.SetCookie(w, &http.Cookie{Name: adminSessionCookie, Value: "", Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: requestIsHTTPS(r, a.trustedProxies), MaxAge: -1})
+	http.SetCookie(w, &http.Cookie{Name: adminSessionCookie, Value: "", Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: clientip.IsHTTPS(r, a.trustedProxies), MaxAge: -1})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -220,56 +221,6 @@ func loginAuditDetail(client, reason string) string {
 	return string(raw)
 }
 
-// clientIP 取用于登录限速的来源地址。
-//
-// 只有当直连对端落在 ONESSH_TRUSTED_PROXIES 内时才采信 X-Forwarded-For：
-// 否则任何客户端都能伪造这个头、每次换一个「IP」把限速绕过去。
-// 从右往左取第一个不受信任的地址——那才是真正发起连接的下一跳，
-// 更左边的是客户端自己塞进来的，不可信。
-func (a *AdminAuth) clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = strings.TrimSpace(r.RemoteAddr)
-	}
-	peer := peerIP(r)
-	if peer == nil || !trustedIP(peer, a.trustedProxies) {
-		return host
-	}
-	forwarded := r.Header.Get("X-Forwarded-For")
-	if forwarded == "" {
-		return host
-	}
-	parts := strings.Split(forwarded, ",")
-	for i := len(parts) - 1; i >= 0; i-- {
-		candidate := strings.TrimSpace(parts[i])
-		if candidate == "" {
-			continue
-		}
-		parsed := net.ParseIP(candidate)
-		if parsed == nil {
-			// 受信任的代理写出了无法解析的地址，说明配置有问题；退回对端地址，
-			// 不让一个任意字符串成为限速的 key。
-			return host
-		}
-		if trustedIP(parsed, a.trustedProxies) {
-			continue
-		}
-		return parsed.String()
-	}
-	return host
-}
-
-func trustedIP(ip net.IP, networks []*net.IPNet) bool {
-	for _, network := range networks {
-		if network != nil && network.Contains(ip) {
-			return true
-		}
-	}
-	return false
-}
-
-// valid 先验签再查库：签名挡住伪造与篡改，查库让「登出」与「改口令」立刻生效。
-// store 为空时 fail-closed——没有服务端会话状态就不认任何 Cookie。
 func (a *AdminAuth) valid(r *http.Request) bool {
 	id, _, ok := a.parseSessionCookie(r)
 	if !ok || a.store == nil {

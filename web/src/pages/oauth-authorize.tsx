@@ -218,6 +218,9 @@ export function OAuthAuthorizePage() {
 
   const info = authorization.data
   const hosts = info?.hosts ?? []
+  // 动态注册匿名开放：注册时间不超过一小时的客户端用警示色提醒，
+  // 它很可能是有人为了钓鱼临时注册的。
+  const registeredAgo = describeRegisteredAt(info?.client_created_at)
 
   const submit = async (decision: 'approve' | 'deny', values: ConsentFormValues) => {
     setPending(decision)
@@ -269,6 +272,16 @@ export function OAuthAuthorizePage() {
       </div>
     )
   }
+
+function describeRegisteredAt(createdAt?: number): { label: string; fresh: boolean } | null {
+  if (!createdAt) return null
+  const seconds = Math.max(0, Math.floor(Date.now() / 1000) - createdAt)
+  const fresh = seconds < 3600
+  if (seconds < 60) return { label: '该客户端刚刚注册，未经管理员审核', fresh: true }
+  if (seconds < 3600) return { label: `该客户端 ${Math.floor(seconds / 60)} 分钟前注册，未经管理员审核`, fresh: true }
+  if (seconds < 86400) return { label: `客户端注册于 ${Math.floor(seconds / 3600)} 小时前`, fresh: false }
+  return { label: `客户端注册于 ${Math.floor(seconds / 86400)} 天前`, fresh: false }
+}
 
   const callback = info ? describeCallback(info.redirect_uri) : null
 
@@ -327,6 +340,23 @@ export function OAuthAuthorizePage() {
                     <p className="mt-3.5 text-[13px] leading-6 text-muted">
                       它将以你的身份调用 OneSSH，能做什么完全由下面这几项决定。
                     </p>
+                    {/* 客户端名字与地址都是匿名自报的：刚注册的客户端要显眼地提醒一句，
+                        否则这里就是一条标准的同意钓鱼路径。 */}
+                    {registeredAgo && (
+                      <p
+                        className={
+                          registeredAgo.fresh
+                            ? 'mt-2 flex items-start gap-1.5 text-[12px] leading-5 text-danger'
+                            : 'mt-2 text-[12px] leading-5 text-muted'
+                        }
+                      >
+                        {registeredAgo.fresh && <WarningCircle size={14} className="mt-0.5 shrink-0" />}
+                        <span>
+                          {registeredAgo.label}
+                          {registeredAgo.fresh && '——只有你确定这就是刚才发起的那次接入时才继续'}
+                        </span>
+                      </p>
+                    )}
                   </div>
 
                   <Section title="回调地址">

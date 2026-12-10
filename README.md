@@ -149,7 +149,7 @@ flowchart LR
 | **监控** | Linux CPU、内存、负载、磁盘指标采集，保留 7 天 |
 | **记忆** | 每台主机独立 bank + 全局 bank；FTS5、重要度与时近度混合召回，可选 OpenAI 兼容语义向量 |
 | **控制台** | React 管理界面、记忆筛选与删除、SSE 实时活动流、Ghostty Web 浏览器终端 |
-| **审计** | 结构化审计记录，保留调用令牌名称与 ID，并按来源区分 MCP 调用 / 管理员会话 / 令牌上传；管理面写操作与敏感读操作全量入库；文件正文与编辑内容只留长度摘要 |
+| **审计** | 结构化审计记录，保留调用令牌名称与 ID，并按来源区分 MCP 调用 / 管理员会话 / 令牌上传；管理面写操作与敏感读操作全量入库；按保留期自动清理，支持 CSV / JSON 导出（单次上限 10 万行，超出时用 `before` 游标分批导出）；文件正文与编辑内容只留长度摘要 |
 
 ## MCP 接入
 
@@ -370,6 +370,7 @@ WebUI 的文件页用的是同一条接口，只是它把 `path` 放在表单字
 | `ONESSH_POLL_INTERVAL` | | `60` | 监控轮询秒数，设为 `0` 关闭；单轮最多并发采样 5 台，上一轮未结束时跳过新一轮 |
 | `ONESSH_MCP_APPS` | | `on` | `on` 为全部工具发布 MCP Apps 交互卡片资源与 `_meta.ui`；`off` 完全关闭卡片 |
 | `ONESSH_SEARCH_HELPER` | | `auto` | `auto` 在 Linux amd64/arm64 上启用临时搜索 helper；`off` 强制使用原生工具或纯 SFTP |
+| `ONESSH_AUDIT_RETENTION_DAYS` | | `180` | 审计保留天数，`0` 表示永久保留。审计表只增不减，不清理等于把磁盘当无限资源；每小时清理一次 |
 | `ONESSH_DESTRUCTIVE_COMMANDS` | | `block` | `block` 拦截删除文件、毁磁盘与停机重启类的命令（`rm` / `dd` / `mkfs` / `shutdown` 等），`allow` 关闭拦截。这是**误操作护栏**，不是安全边界：base64、变量拼接、写进文件再执行都能绕过；它挡的是「模型顺手 rm -rf 了生产目录」这类事故 |
 | `ONESSH_DISABLED_TOOLS` | | — | 逗号分隔的工具组名（见工具清单），列出的组不注册为 MCP 工具，服务器 `instructions` 里的对应说明同时移除；未知组名启动即报错 |
 | `ONESSH_EMBEDDING_API_URL` | | — | OpenAI 兼容 API 根地址，如 `https://api.example.com/v1`；需同时设置模型才启用 |
@@ -524,6 +525,10 @@ docker pull lynricsy/onessh:latest
 - 手工令牌、OAuth 访问令牌、授权码、刷新令牌一律只以 SHA-256 哈希入库，明文不落盘。
 - OAuth 访问令牌绑定到授权请求中的 `/mcp` 资源，换到其他资源不可复用；授权码 5 分钟过期且只能用一次。
 - 刷新令牌属于稳定的授权族：轮换后的旧值一旦被重放，该族现存的访问令牌与刷新令牌会被全部撤销。
+
+**浏览器侧的出口**
+
+- 终端里的 OSC 8 链接内容由远端主机提供。`window.open` 在应用入口包了一层协议白名单：只放行 `http(s)` 与站内相对路径，`javascript:` / `data:` 一律拒绝——否则终端输出就能变成一次同源脚本执行。
 
 **进程与响应**
 

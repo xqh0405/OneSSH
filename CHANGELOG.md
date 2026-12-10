@@ -13,6 +13,9 @@
 
 ### 新增
 
+- 审计保留与导出：`ONESSH_AUDIT_RETENTION_DAYS`（默认 180 天，`0` 永久保留）到点自动清理；`GET /api/v1/audit/export?format=csv|json` 按与列表一致的筛选条件流式导出（单次上限 10 万行，响应头 `X-OnesSH-Export-Limit` 声明上限；超出时用 `before` 游标分批导出）。CSV 里 `=`/`+`/`-`/`@` 开头的单元格加前导单引号——审计内容外部可控，导出后被表格软件打开就是一条公式注入路径。
+- 动态客户端注册收紧：按来源限速（每分钟 20 个）、客户端总量上限 1000、注册时清理 7 天内从未换到令牌的客户端；新增 `GET /api/v1/oauth-clients` 与 `DELETE /api/v1/oauth-clients/{client_id}`，撤销会连同该客户端的访问令牌、授权码与刷新令牌一起删除（`tokens` 表没有指向 `oauth_clients` 的外键，不显式删就是「删了配置、令牌还能用」）。OAuth 同意页现在显示客户端注册时间，一小时内注册的用警示色提示「未经管理员审核」——动态注册匿名开放，这是同意钓鱼的主要入口。
+- 终端链接协议白名单：应用入口给 `window.open` 包了一层，只放行 `http(s)` 与站内相对路径。终端里的 OSC 8 链接内容由远端主机决定，第三方库会直接 `window.open(uri)` 不校验协议。
 - 破坏性命令护栏：默认拦截删除文件（`rm` / `rmdir` / `unlink` / `shred` / `truncate`）、毁磁盘（`dd` / `mkfs*` / `wipefs` / `fdisk` / `parted`）与停机重启（`shutdown` / `reboot` / `poweroff`）类命令，覆盖 `exec`、`exec_many`、`job_start`、`script_run`（含 `bash -s` 从 stdin 读脚本的情况），能识别 `sudo`、`env VAR=1`、`xargs`、`$(...)`、`bash -c '...'`、`find -delete` 这些包装形态。`ONESSH_DESTRUCTIVE_COMMANDS=allow` 关闭。**它是误操作护栏，不是安全边界**：base64、变量拼接、写进文件再执行都能绕过——那条路只能靠权限收敛，不是文本匹配能解决的。
 - 脚本参数改为环境变量传入：`script_run` 的 `params` 折成 `ONESSH_PARAM_<key>`，**不再做 `{{key}}` 文本替换**。值不进入脚本正文，因此不存在引号、`$`、反引号被二次解释的问题（提示注入到 RCE 那条路）；参数名会拼进环境变量名，做了标识符校验。当前实例没有存量脚本，所以没有兼容负担。
 - 主机授权校验下沉到工具注册层：注册时统一检查入参里的 `host` / `src_host` / `dst_host` / `hosts` 是否在当前令牌执行范围内，各 handler 里原有的检查保留为纵深。这样「新工具忘了写校验」不再等于完整越权——默认从严，配置管理类工具要放宽必须显式用 `registerGlobal` 注册。`host_test` 因此归入受执行范围约束的一侧（它会在目标机执行 `uptime`），manage_hosts 不再能测令牌范围外的主机。

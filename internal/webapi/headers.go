@@ -3,7 +3,8 @@ package webapi
 import (
 	"net"
 	"net/http"
-	"strings"
+
+	"onessh/internal/clientip"
 )
 
 // SecurityHeaders 给所有响应补上安全相关的响应头。
@@ -23,38 +24,9 @@ func SecurityHeaders(next http.Handler, trustedProxies []*net.IPNet) http.Handle
 		header.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		// 只在确实走 HTTPS 时才发 HSTS：明文部署发这个头会让浏览器把域名锁死在 HTTPS，
 		// 用户直接打不开页面，属于「加固把自己锁在门外」的典型。
-		if requestIsHTTPS(r, trustedProxies) {
+		if clientip.IsHTTPS(r, trustedProxies) {
 			header.Set("Strict-Transport-Security", "max-age=31536000")
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-// requestIsHTTPS 判断这次请求对外是不是 HTTPS。
-//
-// 直连 TLS 直接为真；否则看反向代理透传的 X-Forwarded-Proto。配了受信代理时要求
-// 直连对端在名单内——否则任意客户端都能自报 https；没配时沿用旧行为，否则现有反代
-// 部署的会话 Cookie 会静默丢掉 Secure 标记。
-func requestIsHTTPS(r *http.Request, trustedProxies []*net.IPNet) bool {
-	if r.TLS != nil {
-		return true
-	}
-	forwarded := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0])
-	if !strings.EqualFold(forwarded, "https") {
-		return false
-	}
-	if len(trustedProxies) == 0 {
-		return true
-	}
-	peer := peerIP(r)
-	return peer != nil && trustedIP(peer, trustedProxies)
-}
-
-// peerIP 取直连对端的地址（去掉端口）。解析不出来时返回 nil。
-func peerIP(r *http.Request) net.IP {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = strings.TrimSpace(r.RemoteAddr)
-	}
-	return net.ParseIP(host)
 }

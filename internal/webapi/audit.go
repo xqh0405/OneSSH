@@ -31,6 +31,7 @@ var auditedAdminReads = map[string]struct{}{
 	"GET /sftp/{hostID}/download":  {},
 	"HEAD /sftp/{hostID}/download": {},
 	"GET /ws/terminal":             {},
+	"GET /audit/export":            {},
 }
 
 func auditedMethod(method string) bool {

@@ -62,6 +62,8 @@ type Options struct {
 	DisabledTools toolgroups.Disabled
 	// AllowDestructive 关闭破坏性命令护栏（默认拦截）。只应由运维显式打开。
 	AllowDestructive bool
+	// AuditRetention 是审计保留时长；0 表示永久保留。
+	AuditRetention time.Duration
 }
 
 func New(st *store.Store, pool *sshpool.Pool, bus *events.Bus, hosts *hostmanager.Manager, memory *memoryx.Engine, opts Options) *Server {
@@ -71,7 +73,7 @@ func New(st *store.Store, pool *sshpool.Pool, bus *events.Bus, hosts *hostmanage
 	}
 	s.Jobs = jobs.New(st, pool, s.Exec, bus)
 	s.Files = files.New(pool, s.Exec)
-	s.Monitor = monitor.New(st, pool, s.Exec, opts.PollInterval)
+	s.Monitor = monitor.New(st, pool, s.Exec, opts.PollInterval, opts.AuditRetention)
 	s.MCP = newProtocolServer(opts.PublicURL, serverInstructions(opts.DisabledTools))
 	// 卡片资产在编译期内嵌，组装失败只可能是资产本身有问题，属于必须立刻暴露的构建错误。
 	apps, err := newAppCatalog(opts.MCPApps, opts.DisabledTools)

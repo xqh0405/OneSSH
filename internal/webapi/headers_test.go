@@ -71,15 +71,3 @@ func TestSecurityHeadersHSTSOnlyOverTLS(t *testing.T) {
 		})
 	}
 }
-
-// requestIsHTTPS 同时决定会话 Cookie 的 Secure 标记，单独钉一遍。
-func TestRequestIsHTTPS(t *testing.T) {
-	if requestIsHTTPS(httptest.NewRequest(http.MethodGet, "/", nil), nil) {
-		t.Fatal("明文请求不应判为 HTTPS")
-	}
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
-	request.Header.Set("X-Forwarded-Proto", "https")
-	if !requestIsHTTPS(request, nil) {
-		t.Fatal("未配置受信代理时应沿用旧行为")
-	}
-}

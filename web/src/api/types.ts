@@ -248,6 +248,8 @@ export type ToolGroup = {
 export type OAuthAuthorizationInfo = {
   client_name: string
   client_uri?: string
+  /** 客户端注册时间（Unix 秒）：动态注册匿名开放，新注册的客户端值得多看一眼 */
+  client_created_at?: number
   redirect_uri: string
   requested_scopes: string[]
   hosts: Host[]

@@ -86,6 +86,9 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /command-runs/{id}/output", a.commandRunOutput)
 	mux.HandleFunc("GET /audit", a.audit)
 	mux.HandleFunc("GET /audit/tools", a.auditTools)
+	mux.HandleFunc("GET /audit/export", a.auditExport)
+	mux.HandleFunc("GET /oauth-clients", a.oauthClients)
+	mux.HandleFunc("DELETE /oauth-clients/{clientID}", a.oauthClient)
 	mux.HandleFunc("GET /memories", a.memories)
 	mux.HandleFunc("GET /memories/stats", a.memoryStats)
 	mux.HandleFunc("DELETE /memories/{id}", a.memory)
@@ -629,43 +632,13 @@ func auditFilterValues(name string, raw []string) ([]string, error) {
 }
 
 func (a *API) audit(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	tokenValues, err := auditFilterValues("令牌", q["token"])
+	filter, err := parseAuditFilter(r.URL.Query())
 	if err != nil {
 		apiError(w, http.StatusBadRequest, err)
 		return
 	}
-	tids := make([]int64, 0, len(tokenValues))
-	for _, value := range tokenValues {
-		id, parseErr := strconv.ParseInt(value, 10, 64)
-		if parseErr != nil {
-			apiError(w, http.StatusBadRequest, parseErr)
-			return
-		}
-		tids = append(tids, id)
-	}
-	hosts, err := auditFilterValues("主机", q["host"])
-	if err != nil {
-		apiError(w, http.StatusBadRequest, err)
-		return
-	}
-	tools, err := auditFilterValues("工具", q["tool"])
-	if err != nil {
-		apiError(w, http.StatusBadRequest, err)
-		return
-	}
-	before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
-	limit, _ := strconv.Atoi(q.Get("limit"))
-	var ok *bool
-	if q.Get("ok") != "" {
-		value, parseErr := strconv.ParseBool(q.Get("ok"))
-		if parseErr != nil {
-			apiError(w, http.StatusBadRequest, parseErr)
-			return
-		}
-		ok = &value
-	}
-	list, err := a.Store.ListAudit(r.Context(), tids, hosts, tools, ok, before, limit)
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	list, err := a.Store.ListAudit(r.Context(), filter.Tokens, filter.Hosts, filter.Tools, filter.OK, filter.Before, limit)
 	if err != nil {
 		apiError(w, http.StatusInternalServerError, err)
 		return

@@ -381,3 +381,110 @@ func nullableString(value string) any {
 	}
 	return value
 }
+
+// OAuthClientSummary 是管理面看到的已注册客户端：带上当前令牌数，
+// 才能判断「这个客户端现在能不能用」而不只是「注册过」。
+type OAuthClientSummary struct {
+	OAuthClient
+	TokenCount int64 `json:"token_count"`
+}
+
+// ListOAuthClients 按注册时间倒序列出全部客户端。动态注册是匿名开放的，
+// 管理员需要一个地方看清楚有哪些客户端、什么时候来的、还在不在用。
+func (s *Store) ListOAuthClients(ctx context.Context) ([]OAuthClientSummary, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT c.client_id,c.client_name,c.client_uri,c.redirect_uris_json,c.created_at,
+		(SELECT count(*) FROM tokens t WHERE t.client_id=c.client_id)
+		FROM oauth_clients c ORDER BY c.created_at DESC, c.client_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]OAuthClientSummary, 0)
+	for rows.Next() {
+		var item OAuthClientSummary
+		var clientURI sql.NullString
+		var rawRedirects string
+		if err := rows.Scan(&item.ClientID, &item.ClientName, &clientURI, &rawRedirects, &item.CreatedAt, &item.TokenCount); err != nil {
+			return nil, err
+		}
+		item.ClientURI = clientURI.String
+		if err := json.Unmarshal([]byte(rawRedirects), &item.RedirectURIs); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) CountOAuthClients(ctx context.Context) (int64, error) {
+	var total int64
+	err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM oauth_clients`).Scan(&total)
+	return total, err
+}
+
+// PruneOAuthClients 删掉 cutoff 之前注册、且从未换到过令牌的客户端。
+// 动态注册没有审核，长期不用的记录只会让 client 表无界增长。
+func (s *Store) PruneOAuthClients(ctx context.Context, cutoff int64) (int64, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	result, err := s.DB.ExecContext(ctx, `DELETE FROM oauth_clients
+		WHERE created_at<? AND client_id NOT IN (SELECT client_id FROM tokens WHERE client_id IS NOT NULL)`, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	removed, err := result.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	return removed, err
+}
+
+// RevokeOAuthClient 撤销一个客户端：删掉它换到的访问令牌、授权码、刷新令牌，
+// 最后删客户端本身。tokens 表没有指向 oauth_clients 的外键（迁移 0004 只给
+// 授权码与刷新令牌加了级联），所以令牌必须在这里显式删除——否则「撤销客户端」
+// 只是删了一行配置，令牌还能继续用。
+func (s *Store) RevokeOAuthClient(ctx context.Context, clientID string) (int64, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM tokens WHERE client_id=?`, clientID)
+	if err != nil {
+		return 0, err
+	}
+	var tokenIDs []int64
+	for rows.Next() {
+		var id int64
+		if err = rows.Scan(&id); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		tokenIDs = append(tokenIDs, id)
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return 0, err
+	}
+	for _, id := range tokenIDs {
+		for _, query := range []string{`DELETE FROM token_hosts WHERE token_id=?`, `DELETE FROM tokens WHERE id=?`} {
+			if _, err = tx.ExecContext(ctx, query, id); err != nil {
+				return 0, err
+			}
+		}
+	}
+	for _, query := range []string{
+		`DELETE FROM oauth_authorization_codes WHERE client_id=?`,
+		`DELETE FROM oauth_refresh_tokens WHERE client_id=?`,
+		`DELETE FROM oauth_clients WHERE client_id=?`,
+	} {
+		if _, err = tx.ExecContext(ctx, query, clientID); err != nil {
+			return 0, err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return 0, err
+	}
+	return int64(len(tokenIDs)), nil
+}

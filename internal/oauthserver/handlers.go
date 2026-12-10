@@ -11,8 +11,10 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
+	"onessh/internal/clientip"
 	"onessh/internal/store"
 	"onessh/internal/toolgroups"
 )
@@ -68,6 +70,24 @@ func metadataJSON(w http.ResponseWriter, value any) {
 }
 
 func (s *Server) RegisterClient(w http.ResponseWriter, r *http.Request) {
+	// 这个端点无认证：先按来源限速，再清理长期未用的记录，最后才落库。
+	if ok, wait := s.registerLimiter.allow(clientip.Resolve(r, s.trustedProxies)); !ok {
+		seconds := int(wait.Seconds()) + 1
+		w.Header().Set("Retry-After", strconv.Itoa(seconds))
+		oauthJSONError(w, http.StatusTooManyRequests, "temporarily_unavailable",
+			fmt.Sprintf("客户端注册过于频繁，请 %d 秒后再试", seconds))
+		return
+	}
+	if removed, err := s.Store.PruneOAuthClients(r.Context(), s.now().Add(-clientPruneAfter).Unix()); err != nil {
+		log.Printf("清理过期 OAuth 客户端失败: %v", err)
+	} else if removed > 0 {
+		log.Printf("已清理 %d 个长期未使用的 OAuth 客户端", removed)
+	}
+	if total, err := s.Store.CountOAuthClients(r.Context()); err == nil && total >= maxOAuthClients {
+		oauthJSONError(w, http.StatusTooManyRequests, "temporarily_unavailable",
+			fmt.Sprintf("已注册客户端达到上限 %d，请管理员在控制台清理", maxOAuthClients))
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	var input clientRegistrationRequest
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
@@ -169,12 +189,13 @@ func (s *Server) AuthorizationInfo(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	jsonResponse(w, http.StatusOK, map[string]any{
-		"client_name":      request.Client.ClientName,
-		"client_uri":       request.Client.ClientURI,
-		"redirect_uri":     request.RedirectURI,
-		"requested_scopes": request.Scopes,
-		"hosts":            hostViews,
-		"tool_groups":      toolGroups,
+		"client_name":       request.Client.ClientName,
+		"client_uri":        request.Client.ClientURI,
+		"redirect_uri":      request.RedirectURI,
+		"client_created_at": request.Client.CreatedAt,
+		"requested_scopes":  request.Scopes,
+		"hosts":             hostViews,
+		"tool_groups":       toolGroups,
 	})
 }
 
