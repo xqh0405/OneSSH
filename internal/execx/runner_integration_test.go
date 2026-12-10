@@ -39,7 +39,7 @@ func openSSH(t *testing.T) (*execx.Runner, *sshpool.Pool) {
 	}
 	pool := sshpool.New(st, box)
 	t.Cleanup(pool.Close)
-	return execx.New(dir), pool
+	return execx.New(dir, execx.CommandPolicy{}), pool
 }
 
 // stdin 走 SSH 数据通道的语义必须与「拼进 command」不同：脚本里的 $ 与引号由远端解释，

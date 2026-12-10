@@ -141,7 +141,7 @@ flowchart LR
 | **凭据** | 私钥与密码经 AES-256-GCM 加密存储，仅在建立 SSH 连接时解密 |
 | **信任** | TOFU 主机指纹，指纹变更直接拒绝连接，重装后需在 WebUI 显式重置 |
 | **授权** | MCP OAuth 2.1 授权码流程：S256 PKCE、动态客户端注册、刷新令牌轮换、授权时选择主机范围 |
-| **执行** | 持久 cwd/env 的命令会话、超时控制、并发批量执行、大输出转 artifact |
+| **执行** | 持久 cwd/env 的命令会话、超时控制、并发批量执行、大输出转 artifact；默认拦截删除文件与停机类命令（`ONESSH_DESTRUCTIVE_COMMANDS=allow` 可关） |
 | **任务** | 后台任务的启动、状态、日志与终止，远端不留常驻组件 |
 | **文件** | SFTP 读取、原子写入、`expected_sha256` 乐观锁编辑、目录浏览、跨主机传输 |
 | **搜索** | `grep` / `find` 优先调用远端 ripgrep / fd，缺失时使用临时静态 helper 或纯 SFTP 自动降级 |
@@ -272,7 +272,7 @@ OneSSH 为**每一个工具**各提供一张 [MCP Apps](https://modelcontextprot
 - **`file_write` 支持 `append`**：长脚本可分多次追加写完而不截断已有内容；追加路径没有「临时文件 + rename」的原子性，中断会留下半截，需要回滚时先 `file_read` 备份。
 - **`file_edit` 保留原文件权限**：改写 `0755` 的运维脚本不会丢掉执行位，改写 `0600` 的私钥不会放宽到 `0644`。需要改权限请显式用 `file_write` 的 `mode`。
 
-脚本库是网关侧持久资产：`script_save` 按名字保存（同名覆盖并保留 id），`script_run` 把脚本里的 `{{参数}}` 替换后通过 stdin 交给解释器执行，解释器按 shebang 推断、没有 shebang 用 bash。脚本正文在审计里只记长度、在库中明文存储，因此不要写不可轮换的密码；`params` 会随审计参数落库，同样不要放凭证。脚本库按实例共享（与记忆的全局 bank 一致）：**所有有效令牌都能读，但只有创建它的令牌能覆盖或删除**，管理员在控制台维护的脚本对 MCP 侧只读——否则任一令牌都能改写管理员常用脚本，等另一个令牌在核心主机上 `script_run` 时执行它的代码。`script_run` 仍然需要目标主机的授权。WebUI 的「脚本」页可以直接新建、编辑、删除。`script_run` 与 `exec` 一样生成 `run_id` 并写入命令记录，记录里带脚本名以便追溯。
+脚本库是网关侧持久资产：`script_save` 按名字保存（同名覆盖并保留 id），`script_run` 通过 stdin 把正文交给解释器执行，`params` 以 `ONESSH_PARAM_<key>` 环境变量传入（**不做文本替换**），解释器按 shebang 推断、没有 shebang 用 bash。脚本正文在审计里只记长度、在库中明文存储，因此不要写不可轮换的密码；`params` 的值在审计里会打码（只留键名）。参数值不进入脚本文本，因此不存在引号、`$`、反引号被 shell 二次解释的问题；脚本里用 `$ONESSH_PARAM_<key>` 读取，必需参数建议写成 `${ONESSH_PARAM_x:?缺少参数 x}`。脚本库按实例共享（与记忆的全局 bank 一致）：**所有有效令牌都能读，但只有创建它的令牌能覆盖或删除**，管理员在控制台维护的脚本对 MCP 侧只读——否则任一令牌都能改写管理员常用脚本，等另一个令牌在核心主机上 `script_run` 时执行它的代码。`script_run` 仍然需要目标主机的授权。WebUI 的「脚本」页可以直接新建、编辑、删除。`script_run` 与 `exec` 一样生成 `run_id` 并写入命令记录，记录里带脚本名以便追溯。
 
 Agent 自带记忆系统时，用 `ONESSH_DISABLED_TOOLS=memory` 让网关只做 SSH 运维；关闭仅影响 MCP 暴露面，WebUI 的记忆页与 `/api/v1/memories` 仍可查看与清理既有记忆。多 Agent 共用同一实例时，可在令牌创建/更新或 OAuth 同意页按相同工具组再收紧：对该 Bearer 隐藏 `tools/list`、拒绝 `tools/call` 并记审计，无需重启进程；有效禁用为进程级与令牌级的并集。
 
@@ -370,6 +370,7 @@ WebUI 的文件页用的是同一条接口，只是它把 `path` 放在表单字
 | `ONESSH_POLL_INTERVAL` | | `60` | 监控轮询秒数，设为 `0` 关闭；单轮最多并发采样 5 台，上一轮未结束时跳过新一轮 |
 | `ONESSH_MCP_APPS` | | `on` | `on` 为全部工具发布 MCP Apps 交互卡片资源与 `_meta.ui`；`off` 完全关闭卡片 |
 | `ONESSH_SEARCH_HELPER` | | `auto` | `auto` 在 Linux amd64/arm64 上启用临时搜索 helper；`off` 强制使用原生工具或纯 SFTP |
+| `ONESSH_DESTRUCTIVE_COMMANDS` | | `block` | `block` 拦截删除文件、毁磁盘与停机重启类的命令（`rm` / `dd` / `mkfs` / `shutdown` 等），`allow` 关闭拦截。这是**误操作护栏**，不是安全边界：base64、变量拼接、写进文件再执行都能绕过；它挡的是「模型顺手 rm -rf 了生产目录」这类事故 |
 | `ONESSH_DISABLED_TOOLS` | | — | 逗号分隔的工具组名（见工具清单），列出的组不注册为 MCP 工具，服务器 `instructions` 里的对应说明同时移除；未知组名启动即报错 |
 | `ONESSH_EMBEDDING_API_URL` | | — | OpenAI 兼容 API 根地址，如 `https://api.example.com/v1`；需同时设置模型才启用 |
 | `ONESSH_EMBEDDING_API_KEY` | | — | embedding 服务 Bearer 密钥；服务不需要鉴权时可留空 |

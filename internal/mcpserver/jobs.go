@@ -73,6 +73,9 @@ func (s *Server) registerJobs(m *jobs.Manager) {
 		if strings.TrimSpace(in.Command) == "" {
 			return errorResult("command 不能为空"), JobStartOutput{}, nil
 		}
+		if err := s.guardCommand(ctx, in.Command); err != nil {
+			return errorResult(err.Error()), JobStartOutput{}, nil
+		}
 		if in.Cwd == "" {
 			in.Cwd = "~"
 		}

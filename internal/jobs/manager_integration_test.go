@@ -40,7 +40,7 @@ func TestRealJobDefaultCwd(t *testing.T) {
 	}
 	pool := sshpool.New(st, box)
 	defer pool.Close()
-	m := New(st, pool, execx.New(data), events.New())
+	m := New(st, pool, execx.New(data, execx.CommandPolicy{}), events.New())
 	j, err := m.Start(ctx, h, 1, "sleep 1; echo done", "~", nil)
 	if err != nil {
 		t.Fatal(err)

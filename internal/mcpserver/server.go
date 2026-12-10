@@ -38,6 +38,8 @@ type Server struct {
 	Memory        *memoryx.Engine
 	apps          *appCatalog
 	disabledTools toolgroups.Disabled
+	// allowDestructive 关闭破坏性命令护栏；由实例配置决定，工具层据此做包装命令的检查。
+	allowDestructive bool
 	// globalTools 记录用 registerGlobal 注册（不受执行范围约束）的工具名，
 	// 只用于测试把「放宽授权的清单」钉住。
 	globalTools []string
@@ -58,10 +60,12 @@ type Options struct {
 	MCPApps bool
 	// DisabledTools 列出不对外暴露的工具组，同时决定服务器提示词里能提到哪些工具。
 	DisabledTools toolgroups.Disabled
+	// AllowDestructive 关闭破坏性命令护栏（默认拦截）。只应由运维显式打开。
+	AllowDestructive bool
 }
 
 func New(st *store.Store, pool *sshpool.Pool, bus *events.Bus, hosts *hostmanager.Manager, memory *memoryx.Engine, opts Options) *Server {
-	s := &Server{Store: st, Pool: pool, Events: bus, HostManager: hosts, Memory: memory, Exec: execx.New(opts.DataDir), disabledTools: opts.DisabledTools, publicURL: opts.PublicURL}
+	s := &Server{Store: st, Pool: pool, Events: bus, HostManager: hosts, Memory: memory, Exec: execx.New(opts.DataDir, execx.CommandPolicy{AllowDestructive: opts.AllowDestructive}), disabledTools: opts.DisabledTools, allowDestructive: opts.AllowDestructive, publicURL: opts.PublicURL}
 	if err := st.RecoverInterruptedCommandRuns(context.Background(), time.Now().UnixMilli()); err != nil {
 		log.Printf("恢复中断的命令执行记录失败: %v", err)
 	}

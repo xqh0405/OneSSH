@@ -42,29 +42,27 @@ func TestDecodeStdin(t *testing.T) {
 	}
 }
 
-func TestRenderScript(t *testing.T) {
-	body, err := renderScript("df -h {{mount}} && echo {{label}}", map[string]string{"mount": "/data", "label": "磁盘"})
+// 参数走环境变量，不做文本替换：值不进入脚本正文，就不会被 shell 二次解释。
+func TestParamsToEnv(t *testing.T) {
+	env, err := paramsToEnv(map[string]string{"mount": "/data", "msg": "$HOME `x`"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if body != "df -h /data && echo 磁盘" {
-		t.Fatalf("替换结果 %q", body)
+	if env["ONESSH_PARAM_mount"] != "/data" || env["ONESSH_PARAM_msg"] != "$HOME `x`" {
+		t.Fatalf("参数映射异常: %#v", env)
 	}
-	if body, err = renderScript("echo static", nil); err != nil || body != "echo static" {
-		t.Fatalf("无占位应原样返回: %q %v", body, err)
+	// 值原样保留：转义由 execx 的 SHQ 负责，这里不做任何改写
+	if strings.Contains(env["ONESSH_PARAM_msg"], "\\") {
+		t.Fatalf("值被提前转义了: %q", env["ONESSH_PARAM_msg"])
 	}
-	// 缺参数必须报错并去重排序，而不是带着 {{x}} 跑出错误行为
-	_, err = renderScript("echo {{b}} {{a}} {{a}}", map[string]string{})
-	if err == nil {
-		t.Fatal("缺参数应报错")
+	if env, err = paramsToEnv(nil); err != nil || env != nil {
+		t.Fatalf("无参数应返回 nil: %#v %v", env, err)
 	}
-	if !strings.Contains(err.Error(), "a、b") {
-		t.Fatalf("错误信息应列出并排序缺失参数: %v", err)
-	}
-	// 参数值原样插入，不转义：脚本自己负责引号
-	body, _ = renderScript("echo {{msg}}", map[string]string{"msg": "$HOME `x`"})
-	if body != "echo $HOME `x`" {
-		t.Fatalf("参数不应被转义: %q", body)
+	// 参数名会成为环境变量名的一部分，非法字符必须拒绝
+	for _, bad := range []string{"1abc", "a-b", "a b", "", "中文"} {
+		if _, err := paramsToEnv(map[string]string{bad: "v"}); err == nil {
+			t.Fatalf("参数名 %q 应被拒绝", bad)
+		}
 	}
 }
 

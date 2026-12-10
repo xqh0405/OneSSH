@@ -127,7 +127,7 @@ func TestSFTPUploadStreamsLargeFile(t *testing.T) {
 	if _, err = st.CreateHost(ctx, store.Host{Name: "sftp-test", Addr: addr, Port: port, Username: "test", AuthType: "password", PasswordEnc: mustSeal(t, box, "pass")}); err != nil {
 		t.Fatal(err)
 	}
-	execRunner := execx.New(t.TempDir())
+	execRunner := execx.New(t.TempDir(), execx.CommandPolicy{})
 	manager := files.New(pool, execRunner)
 	t.Cleanup(manager.Clients.Close)
 	api := NewAPI(st, box, pool, hosts, execRunner, manager, nil, nil, memoryx.New(st, memoryx.EmbeddingConfig{}), nil, nil)

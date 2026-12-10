@@ -12,6 +12,8 @@
 
 ### 新增
 
+- 破坏性命令护栏：默认拦截删除文件（`rm` / `rmdir` / `unlink` / `shred` / `truncate`）、毁磁盘（`dd` / `mkfs*` / `wipefs` / `fdisk` / `parted`）与停机重启（`shutdown` / `reboot` / `poweroff`）类命令，覆盖 `exec`、`exec_many`、`job_start`、`script_run`（含 `bash -s` 从 stdin 读脚本的情况），能识别 `sudo`、`env VAR=1`、`xargs`、`$(...)`、`bash -c '...'`、`find -delete` 这些包装形态。`ONESSH_DESTRUCTIVE_COMMANDS=allow` 关闭。**它是误操作护栏，不是安全边界**：base64、变量拼接、写进文件再执行都能绕过——那条路只能靠权限收敛，不是文本匹配能解决的。
+- 脚本参数改为环境变量传入：`script_run` 的 `params` 折成 `ONESSH_PARAM_<key>`，**不再做 `{{key}}` 文本替换**。值不进入脚本正文，因此不存在引号、`$`、反引号被二次解释的问题（提示注入到 RCE 那条路）；参数名会拼进环境变量名，做了标识符校验。当前实例没有存量脚本，所以没有兼容负担。
 - 主机授权校验下沉到工具注册层：注册时统一检查入参里的 `host` / `src_host` / `dst_host` / `hosts` 是否在当前令牌执行范围内，各 handler 里原有的检查保留为纵深。这样「新工具忘了写校验」不再等于完整越权——默认从严，配置管理类工具要放宽必须显式用 `registerGlobal` 注册。`host_test` 因此归入受执行范围约束的一侧（它会在目标机执行 `uptime`），manage_hosts 不再能测令牌范围外的主机。
 - 管理会话可吊销：Cookie 里只放「会话 id + 过期时间 + 签名」，能否登录以新增的 `admin_sessions` 表为准。新增 `POST /api/v1/logout` 与控制台顶部的登出入口；改口令重启后旧会话全部作废（启动时比对口令指纹，不一致就清空会话表）——这正是不小心泄露口令时最想要的效果，而此前只能等 24 小时自然过期或更换主密钥。会话行在启动时清理过期项。
 - 优雅停机：收到 SIGTERM（`docker stop`）或 Ctrl-C 后停止接受新请求，最多等 15 秒让在途请求收尾，超时强制退出。此前进程被直接杀掉，正在写的文件与在途命令记录会断在半路。

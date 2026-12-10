@@ -54,7 +54,7 @@ func TestStartCleansRetentionWhenPollingDisabled(t *testing.T) {
 	if err := os.Chtimes(artifact, old, old); err != nil {
 		t.Fatal(err)
 	}
-	manager := New(st, nil, execx.New(dataDir), 0)
+	manager := New(st, nil, execx.New(dataDir, execx.CommandPolicy{}), 0)
 	manager.Start(ctx)
 	manager.Stop()
 	if _, err := os.Stat(artifact); !os.IsNotExist(err) {

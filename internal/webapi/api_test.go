@@ -197,7 +197,7 @@ func TestCommandRunListDetailAndOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	runner := execx.New(dataDir)
+	runner := execx.New(dataDir, execx.CommandPolicy{})
 	id := uuid.NewString()
 	run := store.CommandRun{ID: id, Tool: "exec", Host: "web-01", Command: "printf hello", Cwd: "/srv", StartedAt: 1000}
 	if err = st.CreateCommandRun(ctx, run); err != nil {

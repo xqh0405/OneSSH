@@ -52,7 +52,7 @@ func newRefreshManager(t *testing.T, port int) (*Manager, *sshpool.Pool, store.H
 	}
 	pool := sshpool.New(st, box)
 	t.Cleanup(pool.Close)
-	return New(st, pool, execx.New(t.TempDir()), events.New()), pool, h
+	return New(st, pool, execx.New(t.TempDir(), execx.CommandPolicy{}), events.New()), pool, h
 }
 
 // serve 接受连接并交给 handle；stop 断开全部连接，让挂在这些连接上的客户端调用失败返回。

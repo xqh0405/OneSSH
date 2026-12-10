@@ -222,3 +222,31 @@ func TestLoadParsesTrustedProxies(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadDestructiveCommandPolicy(t *testing.T) {
+	t.Setenv("ONESSH_MASTER_KEY", strings.Repeat("01", 32))
+	t.Setenv("ONESSH_ADMIN_PASSWORD", "test-password-1")
+
+	// 默认拦截：不配置也不能悄悄放开
+	t.Setenv("ONESSH_DESTRUCTIVE_COMMANDS", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AllowDestructive {
+		t.Fatal("默认应拦截破坏性命令")
+	}
+
+	t.Setenv("ONESSH_DESTRUCTIVE_COMMANDS", "allow")
+	if cfg, err = Load(); err != nil || !cfg.AllowDestructive {
+		t.Fatalf("allow 应关闭拦截: %v %v", cfg.AllowDestructive, err)
+	}
+	t.Setenv("ONESSH_DESTRUCTIVE_COMMANDS", "block")
+	if cfg, err = Load(); err != nil || cfg.AllowDestructive {
+		t.Fatalf("block 应开启拦截: %v %v", cfg.AllowDestructive, err)
+	}
+	t.Setenv("ONESSH_DESTRUCTIVE_COMMANDS", "off")
+	if _, err = Load(); err == nil || !strings.Contains(err.Error(), "ONESSH_DESTRUCTIVE_COMMANDS") {
+		t.Fatalf("非法值应报错，实际 err = %v", err)
+	}
+}

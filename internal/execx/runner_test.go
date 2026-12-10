@@ -61,7 +61,7 @@ func TestLimitedWriterStreamsAllOutputAndStripsTrailer(t *testing.T) {
 
 func TestCommandOutputReadAndCleanup(t *testing.T) {
 	dataDir := t.TempDir()
-	runner := New(dataDir)
+	runner := New(dataDir, CommandPolicy{})
 	id := uuid.NewString()
 	stdoutPath, err := runner.CommandOutputPath(id, "stdout")
 	if err != nil {
@@ -152,7 +152,7 @@ func TestCleanupArtifactsHonorsRetention(t *testing.T) {
 	if err := os.Chtimes(unmanagedPath, now.Add(-8*24*time.Hour), now.Add(-8*24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	removed, err := New(dataDir).CleanupArtifacts(now.Add(-7 * 24 * time.Hour))
+	removed, err := New(dataDir, CommandPolicy{}).CleanupArtifacts(now.Add(-7 * 24 * time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +167,7 @@ func TestCleanupArtifactsHonorsRetention(t *testing.T) {
 			t.Fatalf("应保留 %s: %v", path, err)
 		}
 	}
-	if removed, err = New(filepath.Join(dataDir, "missing")).CleanupArtifacts(now); err != nil || removed != 0 {
+	if removed, err = New(filepath.Join(dataDir, "missing"), CommandPolicy{}).CleanupArtifacts(now); err != nil || removed != 0 {
 		t.Fatalf("缺失目录清理结果 removed=%d err=%v", removed, err)
 	}
 }
@@ -177,7 +177,7 @@ func TestReadCommandOutputPreservesUTF8AcrossPages(t *testing.T) {
 		t.Fatalf("极小分页没有推进完整字符: %q", page)
 	}
 	dataDir := t.TempDir()
-	runner := New(dataDir)
+	runner := New(dataDir, CommandPolicy{})
 	id := uuid.NewString()
 	path, err := runner.CommandOutputPath(id, "stdout")
 	if err != nil {
@@ -252,7 +252,7 @@ func TestValidateEnvKeys(t *testing.T) {
 // Run 必须在建 SSH session 之前拒绝非法键：client 传 nil 也只会拿到校验错误，
 // 不会走到 client.NewSession() 而 panic。这条断言把「校验前置」钉在测试里。
 func TestRunRejectsInvalidEnvKeyBeforeDial(t *testing.T) {
-	runner := New(t.TempDir())
+	runner := New(t.TempDir(), CommandPolicy{})
 	_, err := runner.Run(context.Background(), nil, "true", "~", map[string]string{"X=1; id": "v"}, Options{})
 	if err == nil {
 		t.Fatal("非法环境变量名应被拒绝")

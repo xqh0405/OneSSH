@@ -160,6 +160,19 @@ func (s *Server) registerExec(runner *execx.Runner) {
 		return nil, OutputReadOutput{Content: content, TotalLines: total}, nil
 	})
 }
+
+// guardCommand 检查命令是否命中破坏性护栏。
+//
+// exec / exec_many / script_run 的命令最终都交给 execx.Run，那里已经查过；
+// 但 job_start 的命令会被包进 `sh -c '...'` 再执行，Run 看到的是包装脚本，
+// 所以这里对原始命令再查一次。
+func (s *Server) guardCommand(_ context.Context, command string) error {
+	if s.allowDestructive {
+		return nil
+	}
+	return execx.CheckCommand(command)
+}
+
 func (s *Server) sessionEnv(ctx context.Context, _ *mcp.CallToolRequest, in SessionEnvInput) (*mcp.CallToolResult, SessionEnvOutput, error) {
 	h, err := AuthorizedHost(ctx, in.Host)
 	if err != nil {

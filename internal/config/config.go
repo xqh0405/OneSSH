@@ -31,6 +31,9 @@ type Config struct {
 	SearchHelper    bool
 	MCPApps         bool
 	DisabledTools   toolgroups.Disabled
+	// AllowDestructive 关闭破坏性命令护栏（rm / dd / shutdown 等）。默认关闭拦截开关，
+	// 也就是默认拦截；需要让 Agent 做清理类操作时由运维显式打开。
+	AllowDestructive bool
 	// TrustedProxies 是允许采信 X-Forwarded-For 的来源网段，目前用于管理登录限速
 	// 的来源识别。为空表示不采信任何转发头——放在反代后面的部署必须显式配置，
 	// 否则所有客户端都会被当成反代的 IP（限速退化成全局共享一个额度）。
@@ -94,6 +97,14 @@ func Load() (Config, error) {
 		return cfg, fmt.Errorf("ONESSH_DISABLED_TOOLS %w", err)
 	}
 	cfg.DisabledTools = disabled
+	switch envDefault("ONESSH_DESTRUCTIVE_COMMANDS", "block") {
+	case "block":
+		cfg.AllowDestructive = false
+	case "allow":
+		cfg.AllowDestructive = true
+	default:
+		return cfg, errors.New("ONESSH_DESTRUCTIVE_COMMANDS 只接受 block 或 allow")
+	}
 	cfg.TrustedProxies, err = parseTrustedProxies(os.Getenv("ONESSH_TRUSTED_PROXIES"))
 	if err != nil {
 		return cfg, err

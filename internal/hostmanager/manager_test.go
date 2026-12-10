@@ -195,7 +195,7 @@ func TestConnectionFailureKind(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	_, err = manager.Test(ctx, host.ID, execx.New(t.TempDir()))
+	_, err = manager.Test(ctx, host.ID, execx.New(t.TempDir(), execx.CommandPolicy{}))
 	if KindOf(err) != ErrorConnection {
 		t.Fatalf("连接失败分类 = %v: %v", KindOf(err), err)
 	}

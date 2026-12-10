@@ -49,9 +49,14 @@ type Result struct {
 	OutputRecorded     bool   `json:"output_recorded"`
 	OutputCaptureError string `json:"output_capture_error,omitempty"`
 }
-type Runner struct{ dataDir string }
+type Runner struct {
+	dataDir string
+	policy  CommandPolicy
+}
 
-func New(dataDir string) *Runner { return &Runner{dataDir: dataDir} }
+func New(dataDir string, policy CommandPolicy) *Runner {
+	return &Runner{dataDir: dataDir, policy: policy}
+}
 
 func (r *Runner) CleanupArtifacts(cutoff time.Time) (int, error) {
 	dir := filepath.Join(r.dataDir, "artifacts")
@@ -275,6 +280,20 @@ func (r *Runner) Run(ctx context.Context, client *ssh.Client, command, cwd strin
 	// 必须在建 session 之前拒绝：环境变量名会被裸拼进远端脚本，等执行到那一步就已经晚了。
 	if err := ValidateEnvKeys(env); err != nil {
 		return Result{}, err
+	}
+	// 破坏性命令护栏：这是误操作护栏而不是安全边界（见 guard.go 顶部说明）。
+	// 放在这里是因为 Run 是所有远端执行的唯一出口——exec、批量执行、脚本库、
+	// 后台任务的清理脚本都从这里过。
+	if !r.policy.AllowDestructive {
+		if err := CheckCommand(command); err != nil {
+			return Result{}, err
+		}
+		// stdin 只有在会被当成脚本执行时才检查；`cat > 文件` 的数据里出现 rm 字样是正常的。
+		if len(opt.Stdin) > 0 && stdinRunsScript(command) {
+			if err := CheckCommand(string(opt.Stdin)); err != nil {
+				return Result{}, err
+			}
+		}
 	}
 	if opt.Timeout <= 0 {
 		opt.Timeout = 60 * time.Second

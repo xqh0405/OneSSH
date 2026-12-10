@@ -45,7 +45,7 @@ func TestTicketUploadConsumesTicketAndLocksPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	execRunner := execx.New(t.TempDir())
+	execRunner := execx.New(t.TempDir(), execx.CommandPolicy{})
 	manager := files.New(pool, execRunner)
 	t.Cleanup(manager.Clients.Close)
 	api := NewAPI(st, box, pool, hosts, execRunner, manager, nil, nil, memoryx.New(st, memoryx.EmbeddingConfig{}), nil, nil)

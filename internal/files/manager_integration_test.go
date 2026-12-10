@@ -44,7 +44,7 @@ func openRealManager(t *testing.T) *Manager {
 	}
 	pool := sshpool.New(st, box)
 	t.Cleanup(pool.Close)
-	m := New(pool, execx.New(data))
+	m := New(pool, execx.New(data, execx.CommandPolicy{}))
 	t.Cleanup(m.Clients.Close)
 	return m
 }

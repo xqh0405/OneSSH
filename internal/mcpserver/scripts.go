@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"path"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 
@@ -167,9 +166,10 @@ func (s *Server) registerScripts() {
 	register[ScriptRunInput, ScriptRunOutput](s, &mcp.Tool{
 		Name:  "script_run",
 		Title: "执行运维脚本",
-		Description: "从脚本库取出脚本、替换 {{参数}} 占位后通过 stdin 执行，返回 stdout/stderr/退出码，与 exec 同样的输出截断与 artifact 行为。" +
+		Description: "从脚本库取出脚本，通过 stdin 交给解释器执行，返回 stdout/stderr/退出码，与 exec 同样的输出截断与 artifact 行为。" +
 			"解释器按 shebang 推断（没有则 bash），也可用 interpreter 指定；bash/sh 用 -s 执行，python3/node 等用 - 读 stdin。" +
-			"cwd 支持绝对路径与 ~ 前缀，默认 ~；params 的值原样插入脚本，脚本里需要引号时自己加；args 会做 shell 转义后作为位置参数传入。" +
+			"cwd 支持绝对路径与 ~ 前缀，默认 ~；args 会做 shell 转义后作为位置参数传入。" +
+			"params 以 ONESSH_PARAM_<key> 环境变量传入（**不做文本替换**），脚本里用 $ONESSH_PARAM_<key> 读取；必需参数建议写成 ${ONESSH_PARAM_x:?缺少参数 x}，缺了会直接失败。值不进入脚本文本，因此不存在引号、$、反引号被二次解释的问题。" +
 			"脚本跑起来等价于 exec，破坏性操作仍要先确认真实状态。",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), IdempotentHint: false, OpenWorldHint: new(true)},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in ScriptRunInput) (*mcp.CallToolResult, ScriptRunOutput, error) {
@@ -185,10 +185,13 @@ func (s *Server) registerScripts() {
 			}
 			return nil, ScriptRunOutput{}, err
 		}
-		body, err := renderScript(script.Content, in.Params)
+		// 参数以环境变量传入，不做文本替换：值永远不会进入脚本正文，
+		// 也就不存在引号、$、反引号被二次解释的问题（提示注入到 RCE 的那条路）。
+		params, err := paramsToEnv(in.Params)
 		if err != nil {
 			return errorResult(err.Error()), ScriptRunOutput{}, nil
 		}
+		body := script.Content
 		interpreter, err := scriptInterpreter(script.Content, in.Interpreter)
 		if err != nil {
 			return errorResult(err.Error()), ScriptRunOutput{}, nil
@@ -228,7 +231,7 @@ func (s *Server) registerScripts() {
 			return errorResult(err.Error()), ScriptRunOutput{RunID: run.ID, Name: name}, nil
 		}
 		publisher := newCommandOutputPublisher(s, run)
-		res, err := s.Exec.Run(ctx, client, command, cwd, nil, execx.Options{
+		res, err := s.Exec.Run(ctx, client, command, cwd, params, execx.Options{
 			Timeout: time.Duration(timeout) * time.Second, MaxLines: max, Tail: in.Tail,
 			CaptureID: run.ID, OnOutput: publisher.Publish, Stdin: []byte(body),
 		})
@@ -339,33 +342,27 @@ func (s *Server) scriptDelete(ctx context.Context, in ScriptNameInput) (ScriptDe
 	return ScriptDeleteOutput{Deleted: true}, nil
 }
 
-// scriptPlaceholder 匹配 {{key}}：key 限定为标识符，避免把 shell 的 ${} 与模板语法混在一起。
-var scriptPlaceholder = regexp.MustCompile(`\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}`)
+// scriptParamKey 限定参数名：最终会拼成 ONESSH_PARAM_<key> 环境变量名，
+// 而环境变量名会被裸拼进远端脚本（只有值走转义），所以这里必须严格。
+var scriptParamKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// renderScript 把 {{key}} 替换成参数值。值原样插入、不做 shell 转义：
-// 脚本里该加引号的地方由脚本负责，统一转义反而会让 `{{n}} > 2` 这类比较失效。
-func renderScript(content string, params map[string]string) (string, error) {
-	var missing []string
-	body := scriptPlaceholder.ReplaceAllStringFunc(content, func(token string) string {
-		key := token[2 : len(token)-2]
-		value, ok := params[key]
-		if !ok {
-			missing = append(missing, key)
-			return token
-		}
-		return value
-	})
-	if len(missing) == 0 {
-		return body, nil
+// paramsToEnv 把脚本参数折成环境变量 ONESSH_PARAM_<key>。
+//
+// 不做文本替换是刻意的：替换意味着把值塞进脚本正文，引号、$、反引号都会被 shell
+// 二次解释——只要模型把远端读回的不可信文本当参数传进来，那就是一条现成的命令注入。
+// 走环境变量后值只经过 SHQ 转义，脚本正文保持原样。
+func paramsToEnv(params map[string]string) (map[string]string, error) {
+	if len(params) == 0 {
+		return nil, nil
 	}
-	sort.Strings(missing)
-	deduped := make([]string, 0, len(missing))
-	for i, key := range missing {
-		if i == 0 || key != missing[i-1] {
-			deduped = append(deduped, key)
+	env := make(map[string]string, len(params))
+	for key, value := range params {
+		if !scriptParamKey.MatchString(key) {
+			return nil, fmt.Errorf("参数名 %q 不合法：只允许字母、数字与下划线，且不能以数字开头", key)
 		}
+		env["ONESSH_PARAM_"+key] = value
 	}
-	return "", fmt.Errorf("缺少参数 %s：脚本里的占位必须全部提供", strings.Join(deduped, "、"))
+	return env, nil
 }
 
 // interpreterPattern 只允许可执行文件名或绝对路径，挡住把选项或 shell 元字符当解释器传进来。
