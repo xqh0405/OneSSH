@@ -42,6 +42,9 @@ export const put = <T>(path: string, body: unknown) =>
 
 export const del = (path: string) => api<void>(path, { method: 'DELETE' })
 
+/** 登出：服务端删掉会话行并清 Cookie，之后任何请求都会 401 */
+export const logout = () => api<void>('/logout', { method: 'POST' })
+
 /** 上传走 multipart，不能复用 JSON wrapper（会覆盖 boundary） */
 export async function uploadFile(hostId: number, path: string, file: File) {
   const body = new FormData()

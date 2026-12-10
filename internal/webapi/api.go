@@ -49,6 +49,9 @@ type API struct {
 	Memory  *memoryx.Engine
 	Events  *events.Bus
 	Rotator *keyrotate.Rotator
+	// AdminAuth 只用于注册登出：它必须和其余管理接口一样经过审计中间件，
+	// 所以路由挂在这个 mux 里，而不是在 main 单独 mount。
+	AdminAuth *AdminAuth
 }
 
 func NewAPI(st *store.Store, box *cryptox.Box, pool *sshpool.Pool, hosts *hostmanager.Manager, exec *execx.Runner, files *files.Manager, jobs *jobs.Manager, mon *monitor.Manager, memory *memoryx.Engine, bus *events.Bus, rotator *keyrotate.Rotator) *API {
@@ -98,6 +101,9 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("POST /sftp/{hostID}/upload", a.sftpUpload)
 	mux.HandleFunc("GET /events", a.sse)
 	mux.HandleFunc("GET /ws/terminal", a.terminal)
+	if a.AdminAuth != nil {
+		mux.HandleFunc("POST /logout", a.AdminAuth.Logout)
+	}
 	// 审计包在最外层，覆盖这里注册的全部接口；新增路由不必再记得单独写审计。
 	return a.auditMutations(mux)
 }

@@ -532,7 +532,7 @@ docker pull lynricsy/onessh:latest
 
 **Web 会话**
 
-- WebUI 使用 24 小时 HMAC Cookie，OAuth 同意页复用同一个管理员会话。
+- WebUI 使用 24 小时服务端会话：Cookie 携带「会话 id + 过期时间 + HMAC 签名」，能否登录以 `admin_sessions` 表为准，因此可以登出（顶部按钮或 `POST /api/v1/logout`）与立即吊销；改口令重启时旧会话按口令指纹自动作废。OAuth 同意页复用同一个管理员会话。
 - WebUI 的每一个响应（含登录页与 OAuth 同意页）都带 `Content-Security-Policy: frame-ancestors 'none'` 与 `X-Frame-Options: DENY`，阻断第三方页面嵌入发起的点击劫持。
 - 生产环境必须通过 HTTPS 反向代理访问。
 

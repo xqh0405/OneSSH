@@ -15,7 +15,7 @@ import (
 )
 
 // migrationCount 是当前迁移条数。新增迁移时只改这里，避免六个用例各改一遍字面量。
-const migrationCount = 20
+const migrationCount = 21
 
 func TestOpenCreatesSchema(t *testing.T) {
 	s, err := Open(t.TempDir())
@@ -1074,5 +1074,33 @@ func TestTokenAllowsHostReflectsCurrentBinding(t *testing.T) {
 	}
 	if allowed, err := st.TokenAllowsHost(ctx, scoped.ID, host.ID); err != nil || allowed {
 		t.Fatalf("摘掉绑定后仍放行: %v %v", allowed, err)
+	}
+}
+
+func TestAdminSessionCleanupRemovesOnlyExpired(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	if err = st.CreateAdminSession(ctx, "live", 100, 200); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.CreateAdminSession(ctx, "dead", 100, 150); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := st.DeleteExpiredAdminSessions(ctx, 180)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removed != 1 {
+		t.Fatalf("清理条数 = %d，期望 1", removed)
+	}
+	if valid, err := st.AdminSessionValid(ctx, "live", 180); err != nil || !valid {
+		t.Fatalf("未过期会话被误删: %v %v", valid, err)
+	}
+	if valid, err := st.AdminSessionValid(ctx, "dead", 180); err != nil || valid {
+		t.Fatalf("过期会话仍有效: %v %v", valid, err)
 	}
 }

@@ -1,5 +1,5 @@
-import { Check, Desktop, HardDrives, List, Moon, Sun } from '@phosphor-icons/react'
-import { Link, useLocation } from 'react-router-dom'
+import { Check, Desktop, HardDrives, List, Moon, SignOut, Sun } from '@phosphor-icons/react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -7,6 +7,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { logout } from '@/api/client'
 import { useTheme, type ThemeMode } from '@/lib/theme'
 import { titleForPath } from './nav-items'
 
@@ -18,7 +19,17 @@ const modes: { value: ThemeMode; label: string; icon: React.ReactNode }[] = [
 
 export function Topbar({ hostCount, onOpenNav }: { hostCount: number; onOpenNav: () => void }) {
   const { pathname } = useLocation()
+  const navigate = useNavigate()
   const { mode, resolved, setMode } = useTheme()
+  // 登出是幂等的：服务端删会话、清 Cookie，失败也照样回登录页——
+  // 让用户卡在一个已经不可用的会话里没有任何好处。
+  const onLogout = async () => {
+    try {
+      await logout()
+    } finally {
+      navigate('/login', { replace: true })
+    }
+  }
   const current =
     mode === 'system' ? <Desktop size={16} /> : resolved === 'dark' ? <Moon size={16} /> : <Sun size={16} />
 
@@ -46,6 +57,9 @@ export function Topbar({ hostCount, onOpenNav }: { hostCount: number; onOpenNav:
           <span className="tabular-nums">{hostCount}</span>
           <span className="hidden sm:inline">台主机</span>
         </Link>
+        <Button variant="ghost" size="icon" aria-label="退出登录" onClick={onLogout}>
+          <SignOut size={16} />
+        </Button>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="icon" aria-label="切换主题">

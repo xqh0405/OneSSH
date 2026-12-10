@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"onessh/internal/store"
@@ -22,7 +23,7 @@ func newTestStore(t *testing.T) *store.Store {
 }
 
 func TestAdminLoginCookie(t *testing.T) {
-	a := NewAdminAuth("pw", bytes.Repeat([]byte{1}, 32), nil, nil)
+	a := NewAdminAuth("pw", bytes.Repeat([]byte{1}, 32), newTestStore(t), nil)
 	rr := httptest.NewRecorder()
 	a.Login(rr, httptest.NewRequest(http.MethodPost, "/", bytes.NewBufferString(`{"password":"pw"}`)))
 	if rr.Code != http.StatusOK {
@@ -46,7 +47,7 @@ func TestAdminLoginCookie(t *testing.T) {
 }
 
 func TestAdminLoginCookieSecureForHTTPS(t *testing.T) {
-	a := NewAdminAuth("pw", bytes.Repeat([]byte{1}, 32), nil, nil)
+	a := NewAdminAuth("pw", bytes.Repeat([]byte{1}, 32), newTestStore(t), nil)
 	for _, test := range []struct {
 		name           string
 		target         string
@@ -207,7 +208,7 @@ func TestAdminLoginRateLimitsFailures(t *testing.T) {
 }
 
 func TestAdminLoginSuccessResetsLimiter(t *testing.T) {
-	a := NewAdminAuth("correct-horse-battery", bytes.Repeat([]byte{1}, 32), nil, nil)
+	a := NewAdminAuth("correct-horse-battery", bytes.Repeat([]byte{1}, 32), newTestStore(t), nil)
 	for i := 1; i < loginMaxFailures; i++ {
 		tryLogin(t, a, "9.9.9.9:1000", "wrong")
 	}
@@ -270,5 +271,132 @@ func TestPasswordDigestHidesLength(t *testing.T) {
 	}
 	if passwordDigest("a") != short {
 		t.Fatal("同一口令摘要不稳定")
+	}
+}
+
+// 会话现在是服务端状态：Cookie 只是「id + 过期时间 + 签名」，
+// 能不能登录以 admin_sessions 那一行为准。这样才能登出、才能在改口令时踢人。
+func TestAdminSessionLifecycle(t *testing.T) {
+	st := newTestStore(t)
+	const password = "correct-horse-battery"
+	a := NewAdminAuth(password, bytes.Repeat([]byte{2}, 32), st, nil)
+	protected := a.Require(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	login := func() *http.Cookie {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/login", bytes.NewBufferString(`{"password":"`+password+`"}`))
+		request.RemoteAddr = "1.2.3.4:5000"
+		a.Login(recorder, request)
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("登录状态码 %d", recorder.Code)
+		}
+		cookies := recorder.Result().Cookies()
+		if len(cookies) != 1 {
+			t.Fatalf("Cookie 数量 = %d", len(cookies))
+		}
+		return cookies[0]
+	}
+	call := func(cookie *http.Cookie) int {
+		t.Helper()
+		request := httptest.NewRequest(http.MethodGet, "/api/v1/hosts", nil)
+		if cookie != nil {
+			request.AddCookie(cookie)
+		}
+		recorder := httptest.NewRecorder()
+		protected.ServeHTTP(recorder, request)
+		return recorder.Code
+	}
+
+	cookie := login()
+	if parts := strings.Count(cookie.Value, "."); parts != 2 {
+		t.Fatalf("Cookie 应为 会话id.过期时间.签名 三段，实际 %d 段", parts+1)
+	}
+	if code := call(cookie); code != http.StatusNoContent {
+		t.Fatalf("有效会话应放行，得到 %d", code)
+	}
+	if code := call(nil); code != http.StatusUnauthorized {
+		t.Fatalf("无 Cookie 应 401，得到 %d", code)
+	}
+
+	// 伪造签名：把最后一字节换成不同的值（换成固定字符有 1/16 概率改了个寂寞）
+	tampered := *cookie
+	last := cookie.Value[len(cookie.Value)-1]
+	replacement := byte('0')
+	if last == replacement {
+		replacement = '1'
+	}
+	tampered.Value = cookie.Value[:len(cookie.Value)-1] + string(replacement)
+	if code := call(&tampered); code != http.StatusUnauthorized {
+		t.Fatalf("签名被改应 401，得到 %d", code)
+	}
+	// 改过期时间：签名覆盖 exp，验签即失败
+	parts := strings.Split(cookie.Value, ".")
+	shifted := *cookie
+	shifted.Value = parts[0] + ".9999999999." + parts[2]
+	if code := call(&shifted); code != http.StatusUnauthorized {
+		t.Fatalf("过期时间被改应 401，得到 %d", code)
+	}
+	// 库里过期：签名仍然有效，但服务端判定过期
+	if _, err := st.DB.Exec(`UPDATE admin_sessions SET expires_at=1`); err != nil {
+		t.Fatal(err)
+	}
+	if code := call(cookie); code != http.StatusUnauthorized {
+		t.Fatalf("会话已过期应 401，得到 %d", code)
+	}
+
+	// 登出：删行 + 清 Cookie，同一 Cookie 立刻失效
+	fresh := login()
+	logoutRecorder := httptest.NewRecorder()
+	logoutRequest := httptest.NewRequest(http.MethodPost, "/api/v1/logout", nil)
+	logoutRequest.AddCookie(fresh)
+	a.Logout(logoutRecorder, logoutRequest)
+	if logoutRecorder.Code != http.StatusNoContent {
+		t.Fatalf("登出状态码 %d", logoutRecorder.Code)
+	}
+	clearedCookies := logoutRecorder.Result().Cookies()
+	if len(clearedCookies) != 1 || clearedCookies[0].MaxAge >= 0 {
+		t.Fatalf("登出应下发 MaxAge<0 的 Cookie: %+v", clearedCookies)
+	}
+	if code := call(fresh); code != http.StatusUnauthorized {
+		t.Fatalf("登出后同一 Cookie 应 401，得到 %d", code)
+	}
+}
+
+func TestAdminPasswordChangeRevokesSessions(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	oldAuth := NewAdminAuth("old-password-123", bytes.Repeat([]byte{3}, 32), st, nil)
+	recorder := httptest.NewRecorder()
+	oldAuth.Login(recorder, httptest.NewRequest(http.MethodPost, "/api/v1/login", bytes.NewBufferString(`{"password":"old-password-123"}`)))
+	cookies := recorder.Result().Cookies()
+	if len(cookies) != 1 {
+		t.Fatalf("登录未下发 Cookie: %d", recorder.Code)
+	}
+
+	// 换口令后重启：新实例启动时同步指纹，旧会话全部作废
+	newAuth := NewAdminAuth("new-password-456", bytes.Repeat([]byte{3}, 32), st, nil)
+	cleared, err := st.SyncAdminPasswordFingerprint(ctx, newAuth.PasswordFingerprint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cleared {
+		t.Fatal("口令变更应作废既有会话")
+	}
+	protected := newAuth.Require(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/hosts", nil)
+	request.AddCookie(cookies[0])
+	response := httptest.NewRecorder()
+	protected.ServeHTTP(response, request)
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("改口令后旧会话应失效，得到 %d", response.Code)
+	}
+
+	// 指纹没变时不应重复清会话
+	cleared, err = st.SyncAdminPasswordFingerprint(ctx, newAuth.PasswordFingerprint())
+	if err != nil || cleared {
+		t.Fatalf("指纹未变时不应清会话: cleared=%t err=%v", cleared, err)
 	}
 }

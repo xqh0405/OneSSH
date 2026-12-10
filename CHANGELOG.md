@@ -7,10 +7,12 @@
 ### 变更（升级前请读）
 
 - **`ONESSH_ADMIN_PASSWORD` 现在至少 12 个字符**，不足时启动直接失败并说明原因。管理员口令是进入全部主机配置与凭据的唯一凭据，短口令配上在线爆破就是一道纸门。升级前先确认现有口令长度，否则容器会起不来。
+- **管理会话改为服务端状态后，升级会强制所有人重新登录一次**（旧格式 Cookie 直接失效）。无害但需知道。
 - **反代部署建议设置 `ONESSH_TRUSTED_PROXIES`**。登录限速按来源地址计数；不设置时只认直连对端，放在 nginx 后面会让所有请求共用代理的一个额度。该变量同时决定 `X-Forwarded-For` 是否被采信——不设置时任何客户端都无法靠伪造这个头绕过限速。
 
 ### 新增
 
+- 管理会话可吊销：Cookie 里只放「会话 id + 过期时间 + 签名」，能否登录以新增的 `admin_sessions` 表为准。新增 `POST /api/v1/logout` 与控制台顶部的登出入口；改口令重启后旧会话全部作废（启动时比对口令指纹，不一致就清空会话表）——这正是不小心泄露口令时最想要的效果，而此前只能等 24 小时自然过期或更换主密钥。会话行在启动时清理过期项。
 - 优雅停机：收到 SIGTERM（`docker stop`）或 Ctrl-C 后停止接受新请求，最多等 15 秒让在途请求收尾，超时强制退出。此前进程被直接杀掉，正在写的文件与在途命令记录会断在半路。
 - 安全响应头：所有响应补 `X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Permissions-Policy`，只有确实走 HTTPS 时才发 `Strict-Transport-Security`（明文部署发 HSTS 会把域名锁死在 HTTPS，直接打不开页面）。
 - 服务端超时：`ReadTimeout` 10 分钟挡住「发完头再一点点挤 body」的连接占用，`IdleTimeout` 2 分钟回收空闲 keep-alive；不设 `WriteTimeout`（SSE、Web 终端、大文件下载是长连接）。上传路径在 `streamUpload` 里自行清空读超时，64GiB 上限不受影响。

@@ -66,8 +66,19 @@ func main() {
 	})
 	defer mcpService.Close()
 	adminAuth := webapi.NewAdminAuth(cfg.AdminPassword, cfg.MasterKey, st, cfg.TrustedProxies)
+	// 口令换过就把既有会话全部作废：改口令必然伴随重启，所以重启即生效。
+	// 这正是「怀疑口令泄露」时最想要的行为，而不是让旧 Cookie 继续有效到 24 小时。
+	if cleared, syncErr := st.SyncAdminPasswordFingerprint(context.Background(), adminAuth.PasswordFingerprint()); syncErr != nil {
+		log.Fatal(syncErr)
+	} else if cleared {
+		log.Printf("管理员口令已变更，已作废全部既有会话")
+	}
+	if removed, cleanupErr := st.DeleteExpiredAdminSessions(context.Background(), time.Now().Unix()); cleanupErr == nil && removed > 0 {
+		log.Printf("已清理 %d 个过期管理会话", removed)
+	}
 	rotator := keyrotate.New(st, box, pool, mcpService.Files, mcpService.Exec)
 	adminAPI := webapi.NewAPI(st, box, pool, hosts, mcpService.Exec, mcpService.Files, mcpService.Jobs, mcpService.Monitor, memEngine, bus, rotator)
+	adminAPI.AdminAuth = adminAuth
 
 	mux := http.NewServeMux()
 	mux.Handle("POST /api/v1/login", http.HandlerFunc(adminAuth.Login))
