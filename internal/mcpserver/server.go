@@ -38,6 +38,9 @@ type Server struct {
 	Memory        *memoryx.Engine
 	apps          *appCatalog
 	disabledTools toolgroups.Disabled
+	// globalTools 记录用 registerGlobal 注册（不受执行范围约束）的工具名，
+	// 只用于测试把「放宽授权的清单」钉住。
+	globalTools []string
 	// publicURL 是网关对外来源地址，upload_ticket 用它拼出可直接 curl 的绝对 URL。
 	publicURL string
 }
@@ -151,11 +154,40 @@ type Empty struct{}
 func errorResult(message string) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: message}}, IsError: true}
 }
+
+// register 注册工具，并统一校验入参里出现的主机是否在当前令牌的执行范围内。
+//
+// 各 handler 里那句 AuthorizedHost 仍然保留（纵深），但即使将来有人漏写，
+// 这里也会拦住——把「漏一次校验就完整越权」从纪律问题变成结构问题。
+//
+// 配置管理类工具（要维护全部目标）用 registerGlobal 注册：放宽的执行范围必须
+// 在注册处显式写出来，才看得见、审得到。
 func register[In, Out any](s *Server, tool *mcp.Tool, handler mcp.ToolHandlerFor[In, Out]) {
+	registerTool(s, tool, handler, true)
+}
+
+// registerGlobal 注册不受执行范围约束的工具，仅用于主机/密钥这类全局配置管理。
+func registerGlobal[In, Out any](s *Server, tool *mcp.Tool, handler mcp.ToolHandlerFor[In, Out]) {
+	registerTool(s, tool, handler, false)
+}
+
+func registerTool[In, Out any](s *Server, tool *mcp.Tool, handler mcp.ToolHandlerFor[In, Out], scoped bool) {
+	if !scoped {
+		s.globalTools = append(s.globalTools, tool.Name)
+	}
 	s.apps.decorate(tool)
 	mcp.AddTool(s.MCP, tool, func(ctx context.Context, req *mcp.CallToolRequest, in In) (result *mcp.CallToolResult, out Out, err error) {
 		started := time.Now()
-		result, out, err = handler(ctx, req, in)
+		if scoped {
+			if scopeErr := requireHostScope(ctx, in); scopeErr != nil {
+				// 仍然走下面的审计：被拒的调用要留痕，否则越权尝试反而是唯一没有记录的。
+				result = errorResult(scopeErr.Error())
+			} else {
+				result, out, err = handler(ctx, req, in)
+			}
+		} else {
+			result, out, err = handler(ctx, req, in)
+		}
 		ok := err == nil && (result == nil || !result.IsError)
 		var exitCode *int64
 		if outcome, found := any(out).(auditOutcome); found && ok {
@@ -245,6 +277,52 @@ func redact(v any) {
 		}
 	}
 }
+
+// hostRefTags 是「这个字段指向一台已存在的主机」的 json 标签白名单。
+// 不含 jump_host：那是配置值，由 hostmanager 自己校验，不代表要执行的目标。
+var hostRefTags = map[string]bool{"host": true, "src_host": true, "dst_host": true}
+
+// requireHostScope 校验入参里所有主机引用都在当前令牌的执行范围内。
+//
+// 用反射按 json 标签取字段，而不是要求每个 handler 自己记得调用：漏写一次就是
+// 完整越权（host_test 就是这么漏的）。单主机字段是 string，exec_many 用的是
+// []string 的 hosts，两者都覆盖。
+func requireHostScope(ctx context.Context, in any) error {
+	for _, name := range hostRefs(in) {
+		if _, err := AuthorizedHost(ctx, name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// hostRefs 取出入参里所有需要校验的主机名。
+func hostRefs(in any) []string {
+	value := reflect.Indirect(reflect.ValueOf(in))
+	if !value.IsValid() || value.Kind() != reflect.Struct {
+		return nil
+	}
+	typ := value.Type()
+	var names []string
+	for i := 0; i < typ.NumField(); i++ {
+		field := typ.Field(i)
+		tag := strings.Split(field.Tag.Get("json"), ",")[0]
+		switch {
+		case hostRefTags[tag] && field.Type.Kind() == reflect.String:
+			if name := strings.TrimSpace(value.Field(i).String()); name != "" {
+				names = append(names, name)
+			}
+		case tag == "hosts" && field.Type.Kind() == reflect.Slice && field.Type.Elem().Kind() == reflect.String:
+			for _, item := range value.Field(i).Interface().([]string) {
+				if name := strings.TrimSpace(item); name != "" {
+					names = append(names, name)
+				}
+			}
+		}
+	}
+	return names
+}
+
 func hostOf(v any) string {
 	rv := reflect.Indirect(reflect.ValueOf(v))
 	if rv.IsValid() && rv.Kind() == reflect.Struct {

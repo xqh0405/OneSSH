@@ -79,13 +79,14 @@ func (s *Server) registerHosts() {
 		Description: "列出网关内全部 SSH 主机的完整配置：端口、认证方式、密钥 ID、已固定的 TOFU 指纹、监控开关、归档状态与连接状态。用于主机运维，不代表当前令牌有执行权限；执行类工具的可用主机以 hosts_list 为准（已归档主机不会出现在其中）。需要 manage_hosts 权限。",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: new(false)},
 	}, s.hostsManageList)
-	register[hostmanager.Input, ManagedHostItem](s, &mcp.Tool{
+	// 配置管理：manage_hosts 的语义就是维护全部目标，不受令牌执行范围限制。
+	registerGlobal[hostmanager.Input, ManagedHostItem](s, &mcp.Tool{
 		Name:        "host_create",
 		Title:       "新增主机配置",
 		Description: "新增一台 SSH 主机配置。auth_type=key 必须给 key_id，auth_type=password 必须给 password；port 省略按 22 处理，name 必须唯一。只写入配置、不建立连接，创建后用 host_test 验证凭据并固定主机公钥指纹。新主机不会自动加入当前令牌的授权列表。可选 jump_host 指定跳板主机名，连接经该主机中转，支持最多 5 级链但不允许成环。需要 manage_hosts 权限。",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), IdempotentHint: false, OpenWorldHint: new(false)},
 	}, s.hostCreate)
-	register[HostUpdateInput, ManagedHostItem](s, &mcp.Tool{
+	registerGlobal[HostUpdateInput, ManagedHostItem](s, &mcp.Tool{
 		Name:        "host_update",
 		Title:       "替换主机配置",
 		Description: "整体替换一台 SSH 主机的配置：host 指定当前名称，其余字段是替换后的完整值，未提供的字段按空值处理，因此改一个字段也要把其他字段一并回填（可先用 hosts_manage_list 取当前值）。name 与 host 不同即完成改名，主机记忆与授权按 ID 保留。jump_host 同样按整体替换处理，省略即改回直连。需要 manage_hosts 权限。",
@@ -94,16 +95,16 @@ func (s *Server) registerHosts() {
 	register[HostRefInput, execx.Result](s, &mcp.Tool{
 		Name:        "host_test",
 		Title:       "测试主机连通性",
-		Description: "连接指定主机并执行只读的 uptime，验证网络、凭据与账号可用性，返回命令输出与退出码。首次连接会记录并固定该主机的公钥指纹（TOFU），之后指纹变化会导致连接被拒。可用于 hosts_list 之外的任意已配置主机。需要 manage_hosts 权限。",
+		Description: "连接指定主机并执行只读的 uptime，验证网络、凭据与账号可用性，返回命令输出与退出码。首次连接会记录并固定该主机的公钥指纹（TOFU），之后指纹变化会导致连接被拒。需要 manage_hosts 权限，且该主机要在当前令牌的执行范围内——manage_hosts 只扩大配置面（建、改、删、重置指纹），不扩大执行面；要测范围外的主机，请给它加进令牌授权。",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), IdempotentHint: false, OpenWorldHint: new(true)},
 	}, s.hostTest)
-	register[HostRefInput, OKOutput](s, &mcp.Tool{
+	registerGlobal[HostRefInput, OKOutput](s, &mcp.Tool{
 		Name:        "host_reset_fingerprint",
 		Title:       "重置主机指纹",
 		Description: "清除主机已固定的 TOFU 公钥指纹，下次连接重新固定。仅在确认指纹变化来自重装系统、更换主机密钥等可信变更时使用；无法解释的指纹变化可能是中间人攻击，应先排查再重置。需要 manage_hosts 权限。",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), IdempotentHint: true, OpenWorldHint: new(false)},
 	}, s.hostResetFingerprint)
-	register[HostRefInput, OKOutput](s, &mcp.Tool{
+	registerGlobal[HostRefInput, OKOutput](s, &mcp.Tool{
 		Name:        "host_delete",
 		Title:       "删除主机",
 		Description: "删除主机配置及其令牌授权、持久会话、后台任务记录、监控指标和该主机 bank 的全部记忆，不可撤销。被其他主机用作跳板的主机不能删除，需先解除依赖。仅在主机确实下线时使用；只是临时不用请改为关闭 monitor_enabled。需要 manage_hosts 权限。",

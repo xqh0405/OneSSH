@@ -12,6 +12,7 @@
 
 ### 新增
 
+- 主机授权校验下沉到工具注册层：注册时统一检查入参里的 `host` / `src_host` / `dst_host` / `hosts` 是否在当前令牌执行范围内，各 handler 里原有的检查保留为纵深。这样「新工具忘了写校验」不再等于完整越权——默认从严，配置管理类工具要放宽必须显式用 `registerGlobal` 注册。`host_test` 因此归入受执行范围约束的一侧（它会在目标机执行 `uptime`），manage_hosts 不再能测令牌范围外的主机。
 - 管理会话可吊销：Cookie 里只放「会话 id + 过期时间 + 签名」，能否登录以新增的 `admin_sessions` 表为准。新增 `POST /api/v1/logout` 与控制台顶部的登出入口；改口令重启后旧会话全部作废（启动时比对口令指纹，不一致就清空会话表）——这正是不小心泄露口令时最想要的效果，而此前只能等 24 小时自然过期或更换主密钥。会话行在启动时清理过期项。
 - 优雅停机：收到 SIGTERM（`docker stop`）或 Ctrl-C 后停止接受新请求，最多等 15 秒让在途请求收尾，超时强制退出。此前进程被直接杀掉，正在写的文件与在途命令记录会断在半路。
 - 安全响应头：所有响应补 `X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Permissions-Policy`，只有确实走 HTTPS 时才发 `Strict-Transport-Security`（明文部署发 HSTS 会把域名锁死在 HTTPS，直接打不开页面）。
