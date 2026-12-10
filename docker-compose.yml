@@ -13,5 +13,8 @@ services:
     volumes:
       - onessh-data:/data
     restart: unless-stopped
+    # 入口脚本用 su-exec 降权后不再需要任何提权路径；这条把 setuid 之类的后门一起关掉。
+    security_opt:
+      - no-new-privileges:true
 volumes:
   onessh-data:

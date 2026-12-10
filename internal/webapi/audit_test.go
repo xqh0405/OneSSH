@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -240,5 +241,46 @@ func TestTrustedIP(t *testing.T) {
 	}
 	if trustedIP(net.ParseIP("10.1.2.3"), nil) {
 		t.Fatal("空列表不应信任任何地址")
+	}
+}
+
+// 归档的语义是「断开连接、停止监控、对令牌与界面不再可见」，
+// 文件浏览、下载与终端都不能成为它的后门。
+func TestArchivedHostIsUnreachableFromWebSurfaces(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	host, err := st.CreateHost(ctx, store.Host{Name: "old-box", Addr: "127.0.0.1", Port: 22, Username: "root", AuthType: "password"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = st.ArchiveHost(ctx, host.ID, 1700000000); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pool 传 nil：只要归档检查漏掉，就会走到建连那一步直接 panic，
+	// 测试失败得很明显，不会静默放过。
+	api := &API{Store: st}
+
+	listRequest := httptest.NewRequest(http.MethodGet, "/sftp/"+strconv.FormatInt(host.ID, 10)+"/list", nil)
+	listRequest.SetPathValue("hostID", strconv.FormatInt(host.ID, 10))
+	listRecorder := httptest.NewRecorder()
+	api.sftpList(listRecorder, listRequest)
+	if listRecorder.Code == http.StatusOK {
+		t.Fatalf("归档主机仍可列目录，状态码 %d", listRecorder.Code)
+	}
+
+	downloadRequest := httptest.NewRequest(http.MethodGet, "/sftp/"+strconv.FormatInt(host.ID, 10)+"/download", nil)
+	downloadRequest.SetPathValue("hostID", strconv.FormatInt(host.ID, 10))
+	downloadRecorder := httptest.NewRecorder()
+	api.sftpDownload(downloadRecorder, downloadRequest)
+	if downloadRecorder.Code == http.StatusOK {
+		t.Fatal("归档主机仍可下载文件")
+	}
+
+	terminalRequest := httptest.NewRequest(http.MethodGet, "/ws/terminal?host=old-box", nil)
+	terminalRecorder := httptest.NewRecorder()
+	api.terminal(terminalRecorder, terminalRequest)
+	if terminalRecorder.Code != http.StatusConflict {
+		t.Fatalf("归档主机的终端状态码 = %d，期望 409", terminalRecorder.Code)
 	}
 }

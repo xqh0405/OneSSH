@@ -696,13 +696,22 @@ func (a *API) metrics(w http.ResponseWriter, r *http.Request) {
 	}
 	jsonOut(w, 200, out)
 }
+
+// hostNameByID 解析路径里的主机 id。归档主机一律拒绝：归档的语义是「断开连接、
+// 停止监控、对令牌与界面不再可见」，文件浏览与下载不该成为它的后门。
 func (a *API) hostNameByID(ctx context.Context, raw string) (string, error) {
 	id, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil {
 		return "", err
 	}
 	h, err := a.Store.GetHost(ctx, id)
-	return h.Name, err
+	if err != nil {
+		return "", err
+	}
+	if h.ArchivedAt.Valid {
+		return "", fmt.Errorf("主机已归档: %s", h.Name)
+	}
+	return h.Name, nil
 }
 
 // hostNameByIDOrName 解析上传端点的主机段：先按 id 查，查不到再当主机名用。

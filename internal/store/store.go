@@ -96,6 +96,13 @@ func sqliteDSN(dbPath string) (string, error) {
 }
 
 func Open(dataDir string) (*Store, error) {
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return nil, fmt.Errorf("创建数据目录: %w", err)
+	}
+	// 升级上来的部署，数据目录可能是 0755（旧版本没有收紧过）。
+	if err := os.Chmod(dataDir, 0o700); err != nil {
+		return nil, fmt.Errorf("设置数据目录权限: %w", err)
+	}
 	for _, name := range []string{"artifacts", "command-runs"} {
 		dir := filepath.Join(dataDir, name)
 		if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -105,7 +112,8 @@ func Open(dataDir string) (*Store, error) {
 			return nil, fmt.Errorf("设置数据目录权限 %s: %w", name, err)
 		}
 	}
-	dsn, err := sqliteDSN(filepath.Join(dataDir, "onessh.db"))
+	dbPath := filepath.Join(dataDir, "onessh.db")
+	dsn, err := sqliteDSN(dbPath)
 	if err != nil {
 		return nil, fmt.Errorf("解析 sqlite 路径: %w", err)
 	}
@@ -121,7 +129,27 @@ func Open(dataDir string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("执行数据库迁移: %w", err)
 	}
+	// 库里有加密凭据、令牌哈希与审计，必须只有属主可读写。新建的库由进程 umask
+	// 保证，但升级上来的老库是旧 umask 建的（通常 0644），这里补一次显式收紧。
+	if err = restrictDatabaseFiles(dbPath); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return &Store{DB: db}, nil
+}
+
+// restrictDatabaseFiles 把库文件与 SQLite 的 -wal / -shm 收到 0600。
+// 后两个由 SQLite 在写入时自行创建，所以不存在时跳过。
+func restrictDatabaseFiles(dbPath string) error {
+	for _, path := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
+		if err := os.Chmod(path, 0o600); err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return fmt.Errorf("收紧 %s 权限: %w", path, err)
+		}
+	}
+	return nil
 }
 
 // CheckpointWAL performs a WAL checkpoint with TRUNCATE mode.

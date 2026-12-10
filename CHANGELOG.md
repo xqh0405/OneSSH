@@ -11,6 +11,9 @@
 
 ### 新增
 
+- 依赖与静态扫描进 CI：新增 `security` 作业跑 `govulncheck`（只拦代码里真正调用到的漏洞）与 `gosec`（高危 + 中置信度起），e2e 依赖它；前端作业增加 `npm audit --omit=dev`。另加 CodeQL 工作流（Go + TypeScript，结果进 Security 标签页）与 Dependabot（gomod / npm / actions / docker）。
+- `SECURITY.md`：漏洞报告渠道、范围界定与「什么不算漏洞」（持令牌者的授权操作、部署姿势问题）。
+- 前端生产依赖升级到 `react-router-dom` 7.18.7 / `react-router` 7.18.7：7.18.2 受多条公告影响（SSR 渲染 DoS、turbo-stream 反序列化原型污染、meta refresh XSS、`redirect()` 制表符绕过、`matchPath` ReDoS、Origin 校验跨 scheme 绕过），`npm audit --omit=dev` 此前报 1 高 1 中。`web/dist` 已重建，避免原生 `go build` 内嵌旧产物。
 - 管理面操作审计：`/api/v1` 下的写操作（`POST`/`PUT`/`PATCH`/`DELETE`）以及敏感读操作（文件下载、打开 Web 终端）全部入库。审计记录新增 `source` 字段区分来源：`mcp` 为 Agent 工具调用，`admin` 为管理员会话，`token` 为令牌走管理面上传端点。此前管理面改主机、签发令牌、读取私钥明文、轮换主机密钥都不留痕。
 - OAuth 授权决策审计：`oauth.approve` / `oauth.deny` 记录客户端标识、名称、回调地址、授权范围与是否给出主机管理权限——这是把执行权限交给第三方客户端的那一下点击。
 - 登录审计：成功与失败都记 `POST /login`，含来源地址与结果，不记口令（也不记长度）。被限速的请求不写审计，避免攻击者用高频请求撑爆审计表。
@@ -23,6 +26,8 @@
 
 ### 修复
 
+- 归档主机不再能从 Web 侧连回去：文件列表、下载与 Web 终端此前只查主机是否存在，归档后仍可访问，与「断开连接、停止监控、对令牌与界面不可见」的语义不符。
+- 数据落盘权限与容器降权：进程启动时把 umask 收到 `0077`（SQLite 的 `-wal`/`-shm`、job 日志、上传临时文件都跟着收紧），`store.Open` 显式把数据目录收到 `0700`、库文件收到 `0600`（升级上来的旧库是 `0644`）；镜像新增 `onessh` 用户（uid 10001），入口脚本交接数据目录后 `exec su-exec` 降权，应用进程不再以 root 运行。
 - 管理员口令比较改为先压成定长摘要（SHA-256）再常量时间比较：`subtle.ConstantTimeCompare` 在长度不等时立即返回，直接比原文等于把口令长度泄露给计时侧信道。
 - 主机命令脚本的环境变量名统一校验：`job_start` 的 `env` **键**此前是裸拼进远端 `export` 行的，键里出现分号、换行或 `$()` 就会被当成脚本语句执行（如 `{"X=1; touch /tmp/pwned #":"v"}`）。现在校验下沉到 `execx.Run` 这个唯一出口，`job_start`、`exec`、脚本库以及后续新增的调用方一并覆盖；`session_env` 改用同一套校验，不再各写一份正则。
 - 脚本库加归属：`scripts` 表新增 `owner_token_id`，MCP 侧只有创建脚本的令牌能覆盖或删除它。此前 `script_save` / `script_delete` 没有任何权限校验，任一令牌都能改写管理员常用脚本，等另一个令牌在核心主机上 `script_run` 时执行它的代码（跨令牌投毒）。管理员在控制台维护的脚本与升级前遗留的共享脚本对 MCP 侧只读；`script_list` 新增 `editable` 字段，标出当前令牌能改哪几份。

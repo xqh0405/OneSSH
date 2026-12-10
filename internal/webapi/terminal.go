@@ -3,6 +3,7 @@ package webapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -19,8 +20,14 @@ type terminalMessage struct {
 
 func (a *API) terminal(w http.ResponseWriter, r *http.Request) {
 	host := r.URL.Query().Get("host")
-	if _, err := a.Store.GetHostByName(r.Context(), host); err != nil {
+	record, err := a.Store.GetHostByName(r.Context(), host)
+	if err != nil {
 		apiError(w, 404, err)
+		return
+	}
+	// 归档主机不再接受交互式登录：归档时连接已被断开，这里不能重新连回去。
+	if record.ArchivedAt.Valid {
+		apiError(w, http.StatusConflict, fmt.Errorf("主机已归档: %s", record.Name))
 		return
 	}
 	client, err := a.Pool.Get(r.Context(), host)

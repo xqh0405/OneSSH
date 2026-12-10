@@ -12,7 +12,9 @@ import (
 )
 
 func main() {
-	_ = os.Remove(os.Args[0])
+	// 自删：这个 helper 是网关上传到远端 /tmp 的临时二进制，跑完就该消失。
+	// 路径来自本进程的 argv[0]，不是外部输入，gosec 的 taint 分析在这里是误报。
+	_ = os.Remove(os.Args[0]) //#nosec G703 -- 路径来自本进程 argv[0]，不是外部输入
 
 	var req searchcore.HelperRequest
 	if err := json.NewDecoder(io.LimitReader(os.Stdin, 1<<20)).Decode(&req); err != nil {

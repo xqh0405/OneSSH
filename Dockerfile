@@ -20,8 +20,17 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags=
 FROM alpine:3.22
 LABEL org.opencontainers.image.source="https://github.com/Lynricsy/OneSSH" \
       org.opencontainers.image.description="Centralized SSH gateway with WebUI and MCP"
-RUN apk add --no-cache ca-certificates tzdata
+# su-exec 只用于入口脚本降权；onessh 用户拿固定 uid，数据卷属主可预期。
+RUN apk add --no-cache ca-certificates tzdata su-exec \
+ && addgroup -g 10001 onessh \
+ && adduser -u 10001 -G onessh -H -D -s /sbin/nologin onessh \
+ && mkdir -p /data \
+ && chown onessh:onessh /data
 COPY --from=build /out/onessh /usr/local/bin/onessh
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod 755 /usr/local/bin/docker-entrypoint.sh
 VOLUME ["/data"]
 EXPOSE 8866
-ENTRYPOINT ["onessh"]
+# 不写 USER：升级上来的数据卷属主是 root，非 root 进程打不开库。
+# 入口脚本会先交接数据目录、再 exec su-exec 成 onessh，应用进程始终是非 root。
+ENTRYPOINT ["docker-entrypoint.sh"]

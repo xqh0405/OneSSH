@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -993,5 +994,42 @@ func TestHostTagsRoundTrip(t *testing.T) {
 	}
 	if nullTags.Tags == nil || len(nullTags.Tags) != 0 {
 		t.Fatalf("JSON null 标签容忍异常: %#v", nullTags.Tags)
+	}
+}
+
+// 库文件里有加密凭据、令牌哈希与审计，必须只有属主可读写。
+// 升级上来的老库是旧 umask 建的（通常 0644），Open 时要补一次收紧。
+func TestOpenRestrictsDatabasePermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 用 ACL，没有 POSIX 权限位")
+	}
+	dataDir := filepath.Join(t.TempDir(), "data")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(dataDir, "onessh.db")
+	if err := os.WriteFile(dbPath, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	info, err := os.Stat(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Fatalf("库文件权限 = %o，期望 600", perm)
+	}
+	dirInfo, err := os.Stat(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := dirInfo.Mode().Perm(); perm != 0o700 {
+		t.Fatalf("数据目录权限 = %o，期望 700", perm)
 	}
 }

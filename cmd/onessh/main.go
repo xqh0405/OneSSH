@@ -24,6 +24,9 @@ import (
 var version = "dev"
 
 func main() {
+	// 必须最先执行：后面任何一处落盘（SQLite 的 -wal/-shm、artifact、job 日志、
+	// 上传临时文件）都要吃到收紧后的 umask。
+	restrictUmask()
 	cfg, err := config.Load()
 	if err != nil {
 		log.Fatal(err)

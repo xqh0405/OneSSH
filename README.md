@@ -466,12 +466,13 @@ ONESSH_URL=http://localhost:8866/mcp \
 
 ## 持续集成与镜像
 
-`.github/workflows/ci.yml` 在 push、指向 `main` 的 PR 以及手动触发时运行五组检查：
+`.github/workflows/ci.yml` 在 push、指向 `main` 的 PR 以及手动触发时运行六组检查：
 
+- **security** — `govulncheck`（只拦代码里真正调用到的漏洞）、`gosec`（高危 + 中置信度起）；e2e 依赖它，扫描没过不进入端到端
 - **backend** — `gofmt`、`go mod tidy` 差异、`go vet`、单元测试、CGO-free 构建
 - **compatibility** — 在 Linux 上交叉编译 Linux、macOS、FreeBSD 的 amd64 与 arm64
 - **windows** — 分别使用 `windows-latest` x64 与 `windows-11-arm` ARM64 原生虚拟机执行单元测试、构建、启动进程并请求 `/healthz`
-- **frontend** — 锁定依赖安装、TypeScript 检查、生产构建
+- **frontend** — 锁定依赖安装、TypeScript 检查、生产构建、`npm audit --omit=dev`（生产依赖有高危直接失败；devDependencies 不拦）
 - **e2e** — Docker Compose 四主机端到端（覆盖原生、临时 helper 与 noexec 纯 SFTP 回退）
 
 只有 `v*` 标签的 push 会进入正式发布链路，普通分支 push 只运行检查，不写入任何镜像仓库。发布先独立构建并校验八个平台压缩包与 `checksums.txt`，随后把完整资产上传到隐藏的 GitHub Draft Release；草稿准备成功后，一次构建同时把 `linux/amd64`、`linux/arm64` 镜像推送到 GHCR 与 Docker Hub（两边摘要一致），再分别附加 provenance，最后公开对应的 GitHub Release。两个 Windows 压缩包由对应架构的 Windows runner 原生构建，其余六个平台压缩包由 Linux runner 交叉构建。
@@ -492,6 +493,10 @@ docker pull lynricsy/onessh:latest
 
 每次正式发布会在两个仓库同时更新 Git 标签、`sha-<commit>` 和 `latest` 三类镜像标签；分支名不再作为镜像标签发布。
 
+另有 `.github/workflows/codeql.yml`：Go 与 TypeScript 的语义扫描，结果进仓库 Security 标签页，不阻塞 PR。`.github/dependabot.yml` 负责 Go 模块、npm、GitHub Actions 与基础镜像的每周/每月更新。
+
+安全问题请走私密渠道报告，范围与免责说明见 [SECURITY.md](SECURITY.md)；不要在公开 issue 里贴 PoC。
+
 **发布凭据**：GHCR 使用仓库自带的 `GITHUB_TOKEN`；Docker Hub 需要在 GitHub 仓库 *Settings → Secrets and variables → Actions* 中配置：
 
 - 变量 `DOCKERHUB_USERNAME` — Docker Hub 用户名，镜像发布为 `<用户名小写>/onessh`
@@ -509,6 +514,7 @@ docker pull lynricsy/onessh:latest
 - `/data/onessh.db` — 容器内的主机、加密凭据、令牌哈希、记忆、任务、审计与指标数据库；原生部署使用 `ONESSH_DATA_DIR/onessh.db`。记忆正文和可选 embedding 向量同库存储。
 - `/data/artifacts/` — 容器内被截断的命令输出；原生部署使用 `ONESSH_DATA_DIR/artifacts/`。启动时以及每小时清理超过 7 天的文件，指标数据同样保留 7 天。该清理独立于监控轮询，`ONESSH_POLL_INTERVAL=0` 也照常执行。
 - `/data/command-runs/` — `exec` / `exec_many` 的完整 stdout 与 stderr，文件权限为 `0600`，保留 7 天；到期后数据库仍保留命令、状态、退出码和耗时，但清除输出预览并标记为已过期。命令输出可能包含敏感数据，应像数据库与主密钥一样保护整个数据目录。
+- 容器内 `/data` 与库文件权限为 `0700` / `0600`，进程以非 root 的 `onessh`（uid 10001）运行：入口脚本先把手上的数据目录交接给该用户，再 `exec su-exec` 降权。升级上来的旧数据卷属主是 root，由同一条 `chown` 一并修正。
 - 后台任务记录 — 启动约 1 分钟后以及此后每小时，网关会登录主机刷新所有运行中任务；连续 7 天无法确认状态的任务标为 `lost`（之后不再跟踪，即使主机恢复），结束超过 30 天的任务记录从数据库删除，关联的命令记录保留但日志不再可读。远端 `~/.onessh/jobs/<job_id>/` 目录不会被自动删除。
 - 升级既有数据目录会自动执行数据库迁移；迁移失败时不会跳过，也不会部分登记版本号。
 

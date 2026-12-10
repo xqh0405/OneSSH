@@ -49,7 +49,9 @@ func Load() (Config, error) {
 		if keyHex != "" {
 			return cfg, errors.New("ONESSH_MASTER_KEY 与 ONESSH_MASTER_KEY_FILE 只能设置其一")
 		}
-		b, err := os.ReadFile(file)
+		// 路径由运维通过环境变量或 Docker secret 指定，能改它的人已经拥有本进程；
+		// 这里不存在「不可信输入决定读哪个文件」的问题。
+		b, err := os.ReadFile(file) //#nosec G703 -- 路径来自运维配置，能改它的人已拥有本进程
 		if err != nil {
 			return cfg, fmt.Errorf("读取 ONESSH_MASTER_KEY_FILE: %w", err)
 		}
