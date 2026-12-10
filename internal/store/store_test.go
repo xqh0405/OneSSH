@@ -1033,3 +1033,46 @@ func TestOpenRestrictsDatabasePermissions(t *testing.T) {
 		t.Fatalf("数据目录权限 = %o，期望 700", perm)
 	}
 }
+
+func TestTokenAllowsHostReflectsCurrentBinding(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	host, err := st.CreateHost(ctx, Host{Name: "web", Addr: "127.0.0.1", Port: 22, Username: "root", AuthType: "password"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := st.CreateHost(ctx, Host{Name: "db", Addr: "127.0.0.2", Port: 22, Username: "root", AuthType: "password"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	all, err := st.CreateToken(ctx, TokenCreate{Name: "all", Hash: TokenHash("all-token"), AllHosts: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if allowed, err := st.TokenAllowsHost(ctx, all.ID, other.ID); err != nil || !allowed {
+		t.Fatalf("全主机令牌应放行任意主机: %v %v", allowed, err)
+	}
+
+	scoped, err := st.CreateToken(ctx, TokenCreate{Name: "scoped", Hash: TokenHash("scoped-token"), HostIDs: []int64{host.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if allowed, err := st.TokenAllowsHost(ctx, scoped.ID, host.ID); err != nil || !allowed {
+		t.Fatalf("绑定主机应放行: %v %v", allowed, err)
+	}
+	if allowed, err := st.TokenAllowsHost(ctx, scoped.ID, other.ID); err != nil || allowed {
+		t.Fatalf("未绑定主机应拒绝: %v %v", allowed, err)
+	}
+	// 摘掉绑定后立刻不放行：上传票据靠这个判断及时失效
+	if _, err := st.UpdateToken(ctx, scoped.ID, TokenUpdate{Name: "scoped"}); err != nil {
+		t.Fatal(err)
+	}
+	if allowed, err := st.TokenAllowsHost(ctx, scoped.ID, host.ID); err != nil || allowed {
+		t.Fatalf("摘掉绑定后仍放行: %v %v", allowed, err)
+	}
+}

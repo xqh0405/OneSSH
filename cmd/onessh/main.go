@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
-	"os"
+	"os/signal"
 	"time"
 
 	"onessh/internal/config"
@@ -89,9 +91,40 @@ func main() {
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "version": version})
 	})
 	mux.Handle("/", web.Handler())
-	server := &http.Server{Addr: cfg.Listen, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+
+	server := &http.Server{
+		Addr:    cfg.Listen,
+		Handler: webapi.SecurityHeaders(mux, cfg.TrustedProxies),
+		// 慢头是 slowloris 的主要形态，10 秒足够正常客户端把请求头送完。
+		ReadHeaderTimeout: 10 * time.Second,
+		// 请求体读超时：挡住「发完头再一点点挤 body」的连接占用。10 分钟对普通接口
+		// 绰绰有余；真正需要长时间传输的上传路径在 streamUpload 里自行清空这个 deadline。
+		ReadTimeout: 10 * time.Minute,
+		// 不设 WriteTimeout：SSE 活动流、Web 终端与大文件下载都是长连接，
+		// 写超时会把它们在中途掐断。Web 终端是 hijack 出去的，服务端超时对它无效。
+		IdleTimeout: 2 * time.Minute,
+	}
+
+	// 先起监听再等信号：把 ListenAndServe 的错误放进 channel，避免端口占用这类
+	// 启动失败被停机流程掩盖成一个干净的退出。
+	failed := make(chan error, 1)
+	go func() { failed <- server.ListenAndServe() }()
 	log.Printf("OneSSH %s 监听 %s", version, cfg.Listen)
-	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		log.New(os.Stderr, "", 0).Fatal(err)
+
+	ctx, stop := signal.NotifyContext(context.Background(), shutdownSignals()...)
+	defer stop()
+	select {
+	case err := <-failed:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatal(err)
+		}
+	case <-ctx.Done():
+		// 给在途请求（含正在写文件的 SSH 会话）15 秒收尾时间，超时就强制退出。
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		log.Printf("收到退出信号，最多等待 15 秒让在途请求完成")
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			log.Printf("优雅停机超时，强制退出: %v", err)
+		}
 	}
 }

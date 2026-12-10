@@ -11,6 +11,9 @@
 
 ### 新增
 
+- 优雅停机：收到 SIGTERM（`docker stop`）或 Ctrl-C 后停止接受新请求，最多等 15 秒让在途请求收尾，超时强制退出。此前进程被直接杀掉，正在写的文件与在途命令记录会断在半路。
+- 安全响应头：所有响应补 `X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Permissions-Policy`，只有确实走 HTTPS 时才发 `Strict-Transport-Security`（明文部署发 HSTS 会把域名锁死在 HTTPS，直接打不开页面）。
+- 服务端超时：`ReadTimeout` 10 分钟挡住「发完头再一点点挤 body」的连接占用，`IdleTimeout` 2 分钟回收空闲 keep-alive；不设 `WriteTimeout`（SSE、Web 终端、大文件下载是长连接）。上传路径在 `streamUpload` 里自行清空读超时，64GiB 上限不受影响。
 - 依赖与静态扫描进 CI：新增 `security` 作业跑 `govulncheck`（只拦代码里真正调用到的漏洞）与 `gosec`（高危 + 中置信度起），e2e 依赖它；前端作业增加 `npm audit --omit=dev`。另加 CodeQL 工作流（Go + TypeScript，结果进 Security 标签页）与 Dependabot（gomod / npm / actions / docker）。
 - `SECURITY.md`：漏洞报告渠道、范围界定与「什么不算漏洞」（持令牌者的授权操作、部署姿势问题）。
 - 前端生产依赖升级到 `react-router-dom` 7.18.7 / `react-router` 7.18.7：7.18.2 受多条公告影响（SSR 渲染 DoS、turbo-stream 反序列化原型污染、meta refresh XSS、`redirect()` 制表符绕过、`matchPath` ReDoS、Origin 校验跨 scheme 绕过），`npm audit --omit=dev` 此前报 1 高 1 中。`web/dist` 已重建，避免原生 `go build` 内嵌旧产物。
@@ -26,6 +29,8 @@
 
 ### 修复
 
+- 上传票据按令牌**当前**状态重校验：票据是签发时的授权快照，此前签发后禁用 `files` 工具组或把主机从令牌上摘掉，票据在剩余有效期内仍可用。现在消费票据前再判一次，撤销立刻生效。
+- 审计脱敏补上 `env` / `set` / `params` 的值：这三处是凭证的常见落点，此前会明文进审计表。键保留（审计要能回答「动了哪些维度」）；`command` 故意不脱敏——命令记录的意义就是回答「到底跑了什么」。
 - 归档主机不再能从 Web 侧连回去：文件列表、下载与 Web 终端此前只查主机是否存在，归档后仍可访问，与「断开连接、停止监控、对令牌与界面不可见」的语义不符。
 - 数据落盘权限与容器降权：进程启动时把 umask 收到 `0077`（SQLite 的 `-wal`/`-shm`、job 日志、上传临时文件都跟着收紧），`store.Open` 显式把数据目录收到 `0700`、库文件收到 `0600`（升级上来的旧库是 `0644`）；镜像新增 `onessh` 用户（uid 10001），入口脚本交接数据目录后 `exec su-exec` 降权，应用进程不再以 root 运行。
 - 管理员口令比较改为先压成定长摘要（SHA-256）再常量时间比较：`subtle.ConstantTimeCompare` 在长度不等时立即返回，直接比原文等于把口令长度泄露给计时侧信道。

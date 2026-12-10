@@ -844,6 +844,27 @@ func (a *API) TicketUpload(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusGone, fmt.Errorf("主机已归档: %s", host.Name))
 		return
 	}
+	// 票据还带着签发时的权限快照，但管理员可能在这 15 分钟里收紧了令牌：
+	// 禁用 files 工具组、或把主机从令牌上摘掉。撤销该立刻生效，所以按令牌当前状态再判一次。
+	disabled, err := toolgroups.ParseList(token.DisabledTools)
+	if err != nil || !disabled.Enabled(toolgroups.Files) {
+		apiError(w, http.StatusGone, store.ErrUploadTicketInvalid)
+		return
+	}
+	allowed, err := a.Store.TokenAllowsHost(ctx, token.ID, host.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		// 令牌在 GetToken 与这次复查之间被删掉：与「令牌不存在」同义，按无效票据处理。
+		apiError(w, http.StatusGone, store.ErrUploadTicketInvalid)
+		return
+	}
+	if err != nil {
+		apiError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if !allowed {
+		apiError(w, http.StatusGone, store.ErrUploadTicketInvalid)
+		return
+	}
 	// 票据写死了路径就以票据为准：拿着票据的一方不能再用 query 把目标挪到别处。
 	target := ticket.Path
 	if target == "" {
@@ -872,6 +893,9 @@ func (a *API) TicketUpload(w http.ResponseWriter, r *http.Request) {
 // 返回的 status 只在 err 非空时有意义，调用方据此选择响应码。
 func (a *API) streamUpload(w http.ResponseWriter, r *http.Request, hostName, target string) (files.WriteResult, int, error) {
 	var out files.WriteResult
+	// 上传上限 64GiB，可能持续很久；清掉服务端的 ReadTimeout，否则会在 10 分钟处
+	// 把正在传输的请求打断。真正的边界是下面的 maxUploadBytes。
+	_ = http.NewResponseController(w).SetReadDeadline(time.Time{})
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
 	mr, err := r.MultipartReader()
 	if err != nil {

@@ -149,3 +149,29 @@ func TestServerInfoOmitsIconWithoutPublicURL(t *testing.T) {
 		t.Fatalf("未配置对外地址仍发布图标: %+v", info.Icons)
 	}
 }
+
+// 环境变量、会话变量与脚本参数的值是凭证的常见落点，审计里只留键。
+func TestRedactedJSONHidesEnvAndParamsValues(t *testing.T) {
+	audited := redactedJSON(map[string]any{
+		"host":    "ssh",
+		"env":     map[string]string{"DEPLOY_TOKEN": "s3cr3t-value", "PATH": "/usr/bin"},
+		"set":     map[string]string{"API_KEY": "k-xyz-9"},
+		"params":  map[string]string{"msg": "password=abc123"},
+		"command": "deploy --verbose",
+	})
+	for _, secret := range []string{"s3cr3t-value", "k-xyz-9", "password=abc123"} {
+		if strings.Contains(audited, secret) {
+			t.Fatalf("审计参数泄漏了 %q: %s", secret, audited)
+		}
+	}
+	// 键必须留着：审计要能回答「动了哪些维度」
+	for _, key := range []string{"DEPLOY_TOKEN", "PATH", "API_KEY", "msg"} {
+		if !strings.Contains(audited, key) {
+			t.Fatalf("审计参数丢了键 %q: %s", key, audited)
+		}
+	}
+	// 命令本身不脱敏：命令记录的意义就是回答「到底跑了什么」
+	if !strings.Contains(audited, "deploy --verbose") {
+		t.Fatalf("命令被误脱敏: %s", audited)
+	}
+}

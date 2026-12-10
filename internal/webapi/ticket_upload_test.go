@@ -157,6 +157,39 @@ func TestTicketUploadConsumesTicketAndLocksPath(t *testing.T) {
 		}
 	})
 
+	// 票据是签发时的快照，但撤销要立刻生效：签发后收紧令牌，票据也不能再用。
+	t.Run("禁用 files 工具组后票据立即失效", func(t *testing.T) {
+		const raw = "ut_tools_revoked"
+		issue(raw, filepath.Join(root, "ticket-tools.bin"))
+		if _, err := st.UpdateToken(ctx, agentToken.ID, store.TokenUpdate{Name: "agent", AllHosts: true, DisabledTools: []string{"files"}}); err != nil {
+			t.Fatal(err)
+		}
+		res, _ := post(raw, "")
+		if res.StatusCode != http.StatusGone {
+			t.Fatalf("禁用 files 后票据仍可用: %d", res.StatusCode)
+		}
+		// 复原，避免影响后面的用例
+		if _, err := st.UpdateToken(ctx, agentToken.ID, store.TokenUpdate{Name: "agent", AllHosts: true}); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("主机从令牌上摘掉后票据立即失效", func(t *testing.T) {
+		const raw = "ut_host_revoked"
+		scoped, err := st.CreateToken(ctx, store.TokenCreate{Name: "scoped", Hash: store.TokenHash("scoped-token"), AllHosts: false, Source: "manual"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now()
+		if _, err := st.CreateUploadTicket(ctx, store.TokenHash(raw), scoped.ID, host.ID, filepath.Join(root, "ticket-scoped.bin"), now.Unix(), now.Add(10*time.Minute).Unix()); err != nil {
+			t.Fatal(err)
+		}
+		res, _ := post(raw, "")
+		if res.StatusCode != http.StatusGone {
+			t.Fatalf("未授权主机的票据仍可用: %d", res.StatusCode)
+		}
+	})
+
 	t.Run("令牌被删除后票据随之失效", func(t *testing.T) {
 		const raw = "ut_revoked"
 		issue(raw, filepath.Join(root, "ticket-revoked.bin"))

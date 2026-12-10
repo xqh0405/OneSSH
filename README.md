@@ -524,6 +524,12 @@ docker pull lynricsy/onessh:latest
 - OAuth 访问令牌绑定到授权请求中的 `/mcp` 资源，换到其他资源不可复用；授权码 5 分钟过期且只能用一次。
 - 刷新令牌属于稳定的授权族：轮换后的旧值一旦被重放，该族现存的访问令牌与刷新令牌会被全部撤销。
 
+**进程与响应**
+
+- 收到 SIGTERM / Ctrl-C 后优雅停机：停止接受新请求，最多等 15 秒让在途请求收尾。`docker stop` 不再直接把在写的文件打断。
+- 所有响应带 `X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer` 与 `Permissions-Policy`；只有确认走 HTTPS 时才发 HSTS。
+- 服务端对请求头与请求体都有读超时；上传路径自行放宽，不受 10 分钟限制。
+
 **Web 会话**
 
 - WebUI 使用 24 小时 HMAC Cookie，OAuth 同意页复用同一个管理员会话。

@@ -222,6 +222,19 @@ func redact(v any) {
 			case "content", "edits", "stdin":
 				b, _ := json.Marshal(val)
 				x[k] = fmt.Sprintf("<len=%d>", len(b))
+			// 环境变量、会话变量、脚本参数的值是凭证的常见落点（README 也提醒过）。
+			// 键保留：审计要能回答「动了哪些维度」，但值不必留在库里。
+			// command 故意不脱敏：命令记录的全部意义就是回答「到底跑了什么」，
+			// 把命令打成 <redacted> 等于把审计做废；内联凭证靠调用方自律，README 已写明。
+			case "env", "set", "params":
+				if values, ok := val.(map[string]any); ok {
+					for key := range values {
+						values[key] = "<redacted>"
+					}
+					continue
+				}
+				b, _ := json.Marshal(val)
+				x[k] = fmt.Sprintf("<len=%d>", len(b))
 			default:
 				redact(val)
 			}

@@ -91,6 +91,28 @@ func (s *Store) FindToken(ctx context.Context, hash string) (Token, []Host, erro
 	return s.findToken(ctx, hash, "", false)
 }
 
+// TokenAllowsHost 判断令牌此刻是否仍被授权访问该主机。
+// 上传票据里存的是签发时的授权快照，但管理员可能在这 15 分钟里把主机从令牌上摘掉；
+// 撤销的预期是「立刻失效」，所以消费票据前按令牌当前状态再判一次。
+func (s *Store) TokenAllowsHost(ctx context.Context, tokenID, hostID int64) (bool, error) {
+	var allHosts int
+	if err := s.DB.QueryRowContext(ctx, `SELECT all_hosts FROM tokens WHERE id=?`, tokenID).Scan(&allHosts); err != nil {
+		return false, err
+	}
+	if allHosts != 0 {
+		return true, nil
+	}
+	var exists int
+	err := s.DB.QueryRowContext(ctx, `SELECT 1 FROM token_hosts WHERE token_id=? AND host_id=?`, tokenID, hostID).Scan(&exists)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func (s *Store) FindTokenForResource(ctx context.Context, hash, resource string) (Token, []Host, error) {
 	return s.findToken(ctx, hash, resource, true)
 }
