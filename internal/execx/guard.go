@@ -1,6 +1,7 @@
 package execx
 
 import (
+	"context"
 	"fmt"
 	"path"
 	"strings"
@@ -39,89 +40,177 @@ var interpreters = map[string]struct{}{
 	"python": {}, "python3": {}, "node": {}, "perl": {}, "ruby": {},
 }
 
-// DeniedCommandError 表示命令被破坏性护栏拦下。调用方据此给出可读的拒绝理由。
+// DeniedCommandError 表示命令被破坏性护栏拦下。Verbs 是命令里全部未获放行的动词，
+// Verb 保留为第一个动词以兼容既有调用方与界面。
 type DeniedCommandError struct {
-	Verb string
+	Verb  string
+	Verbs []string
+}
+
+func formatVerbs(verbs []string) string {
+	if len(verbs) == 0 || (len(verbs) == 1 && verbs[0] == "") {
+		return "（未知）"
+	}
+	quoted := make([]string, 0, len(verbs))
+	for _, verb := range verbs {
+		quoted = append(quoted, fmt.Sprintf("%q", verb))
+	}
+	return strings.Join(quoted, "、")
 }
 
 func (e DeniedCommandError) Error() string {
-	return fmt.Sprintf("命令包含破坏性操作 %q，已被网关拦截；确需执行请由管理员临时放开 ONESSH_DESTRUCTIVE_COMMANDS", e.Verb)
+	verbs := e.Verbs
+	if len(verbs) == 0 {
+		verbs = []string{e.Verb}
+	}
+	return fmt.Sprintf("命令包含破坏性操作 %s，已被网关拦截；确需执行请由管理员在控制台为当前令牌与主机签发限时放行", formatVerbs(verbs))
+}
+
+// ApprovalRequiredError 表示被拦截的调用已经生成待审批单，管理员批准后重新发起即可。
+type ApprovalRequiredError struct {
+	ApprovalID int64
+	Verbs      []string
+}
+
+func (e ApprovalRequiredError) Error() string {
+	return fmt.Sprintf("命令包含破坏性操作 %s，已被网关拦截并生成审批单 #%d；请管理员在控制台「临时放行」页批准后重新发起该命令", formatVerbs(e.Verbs), e.ApprovalID)
 }
 
 // CommandPolicy 控制破坏性命令护栏。零值即「拦截」——默认从严。
 type CommandPolicy struct {
 	// AllowDestructive 为 true 时关闭拦截，交给调用方自己负责。
 	AllowDestructive bool
+	// AllowVerb 决定某个被命中的破坏性动词是否放行（例如命中了有效的限时放行条）。
+	// 未设置或返回 false 一律拦截；回调只应按「令牌 + 主机 + 动词」做精确匹配。
+	AllowVerb func(ctx context.Context, verb string) bool
+	// OnBlocked 在命令因存在未放行动词被拦截时调用，返回值作为错误交给调用方。
+	// 上层用它生成待审批单并返回 ApprovalRequiredError；未设置时返回 DeniedCommandError。
+	OnBlocked func(ctx context.Context, command string, verbs []string) error
+}
+
+// grantScopeKey 保存一次远端执行对应的调用方作用域（令牌 + 主机）。
+// 放行条按这个作用域匹配；内部维护命令没有作用域，因此不受放行条影响。
+type grantScopeKey struct{}
+
+type GrantScope struct {
+	TokenID int64
+	HostID  int64
+	// Tool 是触发这次执行的 MCP 工具名，只用于审批单与界面展示。
+	Tool string
+}
+
+// WithGrantScope 把令牌与主机放进上下文，供破坏性护栏查询限时放行条。
+func WithGrantScope(ctx context.Context, tokenID, hostID int64) context.Context {
+	return context.WithValue(ctx, grantScopeKey{}, GrantScope{TokenID: tokenID, HostID: hostID})
+}
+
+// WithGrantTool 给已有的放行作用域补上工具名；没有作用域时原样返回 ctx。
+func WithGrantTool(ctx context.Context, tool string) context.Context {
+	scope, ok := ctx.Value(grantScopeKey{}).(GrantScope)
+	if !ok {
+		return ctx
+	}
+	scope.Tool = tool
+	return context.WithValue(ctx, grantScopeKey{}, scope)
+}
+
+// GrantScopeFromContext 取当前执行的作用域；缺少任一字段都按无作用域处理。
+func GrantScopeFromContext(ctx context.Context) (GrantScope, bool) {
+	scope, ok := ctx.Value(grantScopeKey{}).(GrantScope)
+	if !ok || scope.TokenID <= 0 || scope.HostID <= 0 {
+		return GrantScope{}, false
+	}
+	return scope, true
 }
 
 // CheckCommand 检查命令文本里是否出现删除文件、毁磁盘或停机的动作。
 func CheckCommand(command string) error {
-	return checkCommand(command, 0)
+	verbs := collectCommandVerbs(command, 0)
+	if len(verbs) == 0 {
+		return nil
+	}
+	return DeniedCommandError{Verb: verbs[0], Verbs: verbs}
 }
 
-// checkCommand 逐段检查；解释器字符串（bash -c '...'）会递归再查一遍，depth 防无限嵌套。
-// 命令替换 $(...) 由 splitShellSegments 切开后自然成为独立的一段，不需要单独处理。
-func checkCommand(command string, depth int) error {
+// collectCommandVerbs 按命令出现顺序收集全部破坏性动词（去重）。
+// 之前只返回第一个命中的动词，复合命令生成审批单时会漏掉后面的动作，所以改成一次收全。
+func collectCommandVerbs(command string, depth int) []string {
 	if depth > 3 {
 		return nil
 	}
+	var out []string
+	seen := make(map[string]struct{})
+	add := func(verb string) {
+		if _, dup := seen[verb]; dup {
+			return
+		}
+		seen[verb] = struct{}{}
+		out = append(out, verb)
+	}
 	for _, segment := range splitShellSegments(command) {
-		if err := checkSegment(segment, depth); err != nil {
-			return err
+		fields := strings.Fields(segment)
+		if len(fields) == 0 {
+			continue
+		}
+		index := 0
+		// 跳过包装词与环境变量赋值（FOO=1 rm ...）
+		for index < len(fields) {
+			token := normalizeCommandToken(fields[index])
+			if _, ok := commandWrappers[token]; ok {
+				index++
+				continue
+			}
+			if strings.Contains(token, "=") && !strings.HasPrefix(token, "/") {
+				index++
+				continue
+			}
+			break
+		}
+		if index >= len(fields) {
+			continue
+		}
+		verb := normalizeCommandToken(fields[index])
+		args := fields[index+1:]
+		if _, denied := destructiveVerbs[verb]; denied {
+			add(verb)
+		}
+		// mkfs.ext4 / mkfs.xfs 这类都算
+		if strings.HasPrefix(verb, "mkfs") {
+			add(verb)
+		}
+		// find 本身不删，带上 -delete 才删
+		if verb == "find" {
+			for _, arg := range args {
+				if arg == "-delete" {
+					add("find -delete")
+				}
+			}
+		}
+		// 解释器把字符串当脚本执行：内容要按命令再查一遍。
+		if _, isInterpreter := interpreters[verb]; isInterpreter {
+			if payload, ok := interpreterPayload(args); ok {
+				for _, nested := range collectCommandVerbs(payload, depth+1) {
+					add(nested)
+				}
+			}
 		}
 	}
-	return nil
+	return out
 }
 
-func checkSegment(segment string, depth int) error {
-	fields := strings.Fields(segment)
-	if len(fields) == 0 {
-		return nil
+// collectDeniedVerbs 先收集全部破坏性动词，再逐个询问放行回调；返回未被放行的部分。
+func collectDeniedVerbs(ctx context.Context, command string, depth int, allow func(context.Context, string) bool) []string {
+	verbs := collectCommandVerbs(command, depth)
+	if allow == nil {
+		return verbs
 	}
-	index := 0
-	// 跳过包装词与环境变量赋值（FOO=1 rm ...）
-	for index < len(fields) {
-		token := normalizeCommandToken(fields[index])
-		if _, ok := commandWrappers[token]; ok {
-			index++
-			continue
-		}
-		if strings.Contains(token, "=") && !strings.HasPrefix(token, "/") {
-			index++
-			continue
-		}
-		break
-	}
-	if index >= len(fields) {
-		return nil
-	}
-	verb := normalizeCommandToken(fields[index])
-	args := fields[index+1:]
-
-	if _, denied := destructiveVerbs[verb]; denied {
-		return DeniedCommandError{Verb: verb}
-	}
-	// mkfs.ext4 / mkfs.xfs 这类都算
-	if strings.HasPrefix(verb, "mkfs") {
-		return DeniedCommandError{Verb: verb}
-	}
-	// find 本身不删，带上 -delete 才删
-	if verb == "find" {
-		for _, arg := range args {
-			if arg == "-delete" {
-				return DeniedCommandError{Verb: "find -delete"}
-			}
+	out := make([]string, 0, len(verbs))
+	for _, verb := range verbs {
+		if !allow(ctx, verb) {
+			out = append(out, verb)
 		}
 	}
-	// 解释器把字符串当脚本执行：内容要按命令再查一遍。
-	if _, isInterpreter := interpreters[verb]; isInterpreter {
-		if payload, ok := interpreterPayload(args); ok {
-			if err := checkCommand(payload, depth+1); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return out
 }
 
 // interpreterPayload 取出 `bash -c '...'` / `python -c '...'` / `node -e '...'` 的脚本内容。

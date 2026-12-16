@@ -20,7 +20,6 @@ import (
 	"golang.org/x/crypto/ssh"
 	"onessh/internal/cryptox"
 	"onessh/internal/hostmanager"
-	"onessh/internal/memoryx"
 	"onessh/internal/sshpool"
 	"onessh/internal/store"
 )
@@ -37,7 +36,7 @@ func TestImportPrivateKeyWithPassphrase(t *testing.T) {
 	}
 	pool := sshpool.New(st, box)
 	defer pool.Close()
-	api := NewAPI(st, box, pool, hostmanager.New(st, box, pool), nil, nil, nil, nil, memoryx.New(st, memoryx.EmbeddingConfig{}), nil, nil).Handler()
+	api := NewAPI(st, box, pool, hostmanager.New(st, box, pool), nil, nil, nil, nil, nil, nil).Handler()
 	importKey := func(name string, private []byte, passphrase string) *httptest.ResponseRecorder {
 		body, _ := json.Marshal(keyInput{Name: name, Mode: "import", PrivateKey: string(private), Passphrase: passphrase})
 		r := httptest.NewRequest(http.MethodPost, "/keys", bytes.NewReader(body))
@@ -134,7 +133,7 @@ func TestKeyPrivateKeyReturnsUsablePEM(t *testing.T) {
 	}
 	pool := sshpool.New(st, box)
 	defer pool.Close()
-	api := NewAPI(st, box, pool, hostmanager.New(st, box, pool), nil, nil, nil, nil, memoryx.New(st, memoryx.EmbeddingConfig{}), nil, nil).Handler()
+	api := NewAPI(st, box, pool, hostmanager.New(st, box, pool), nil, nil, nil, nil, nil, nil).Handler()
 	post := func(path string, body any) *httptest.ResponseRecorder {
 		var raw []byte
 		if body != nil {

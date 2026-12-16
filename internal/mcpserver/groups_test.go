@@ -11,7 +11,6 @@ import (
 	"onessh/internal/cryptox"
 	"onessh/internal/events"
 	"onessh/internal/hostmanager"
-	"onessh/internal/memoryx"
 	"onessh/internal/sshpool"
 	"onessh/internal/store"
 	"onessh/internal/toolgroups"
@@ -42,7 +41,7 @@ func newTestServerDeps(t *testing.T, opts Options) (*Server, *store.Store, *cryp
 	if opts.DataDir == "" {
 		opts.DataDir = dir
 	}
-	server := New(st, pool, events.New(), hostmanager.New(st, box, pool), memoryx.New(st, memoryx.EmbeddingConfig{}), opts)
+	server := New(st, pool, events.New(), hostmanager.New(st, box, pool), opts)
 	t.Cleanup(server.Close)
 	return server, st, box
 }
@@ -77,24 +76,24 @@ func listToolNames(t *testing.T, ctx context.Context, session *mcp.ClientSession
 	return names
 }
 
-// 禁用一个工具组后，它既不能出现在 tools/list，也不能出现在服务器提示词里：
+// 禁用一个工具组后，它既不能出现在 tools/list，也不能出现在服务器提示词与卡片资源里：
 // 模型调用前只读得到这两处，任何一处留下工具名都会让它反复调用不存在的工具。
 func TestDisabledGroupLeavesNoTraceInCatalogOrInstructions(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	server := newTestServer(t, Options{MCPApps: true, DisabledTools: toolgroups.Disabled{toolgroups.Memory: true}})
+	server := newTestServer(t, Options{MCPApps: true, DisabledTools: toolgroups.Disabled{toolgroups.Image: true}})
 	session := connectClient(t, ctx, server)
 
 	for _, name := range listToolNames(t, ctx, session) {
-		if strings.HasPrefix(name, "memory_") {
-			t.Fatalf("记忆工具仍暴露: %s", name)
+		if name == "image_view" {
+			t.Fatalf("图片工具仍暴露: %s", name)
 		}
 	}
 	instructions := session.InitializeResult().Instructions
-	if strings.Contains(instructions, "memory_") || strings.Contains(instructions, "记忆库") {
-		t.Fatalf("提示词仍提到记忆: %s", instructions)
+	if strings.Contains(instructions, "image_view") || strings.Contains(instructions, "看图片") {
+		t.Fatalf("提示词仍提到图片工具: %s", instructions)
 	}
-	// 只关记忆，其余工具与说明必须原样保留。
+	// 只关图片，其余工具与说明必须原样保留。
 	for _, keyword := range []string{"hosts_list", "job_start", "file_edit", "exec_many", "output_read"} {
 		if !strings.Contains(instructions, keyword) {
 			t.Fatalf("提示词缺少 %q: %s", keyword, instructions)
@@ -108,8 +107,8 @@ func TestDisabledGroupLeavesNoTraceInCatalogOrInstructions(t *testing.T) {
 	}
 	var survivors int
 	for _, resource := range resources.Resources {
-		if strings.Contains(resource.Name, "memory_") {
-			t.Fatalf("记忆工具卡片仍发布: %s", resource.URI)
+		if strings.Contains(resource.URI, "image_view") || strings.Contains(resource.Name, "远程图片") {
+			t.Fatalf("图片工具卡片仍发布: %s", resource.URI)
 		}
 		survivors++
 	}

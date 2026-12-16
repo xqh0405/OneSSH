@@ -6,6 +6,7 @@
 
 ### 变更（升级前请读）
 
+- **记忆功能整体移除**：`memory` 工具组与 `memory_remember` / `memory_recall` / `memory_list` / `memory_update` / `memory_forget` / `memory_stats` / `memory_sleep` 七个工具不再注册，控制台「记忆」页、`GET /api/v1/memories`、`GET /api/v1/memories/stats`、`DELETE /api/v1/memories/{id}` 与 `ONESSH_EMBEDDING_*` 配置一并删除；MCP 卡片视图与预览资产同步清理。旧配置或既有令牌的 `disabled_tools` 里残留 `memory` 会被忽略，不会导致启动失败。数据库里已有的 `memories` 表与历史行**保留不动**（迁移是历史事实，不做改写），只是不再有任何代码读写；删除主机时仍会清理该主机名下的历史记忆行。跨会话记忆请改用独立的记忆组件。
 - **`ONESSH_ADMIN_PASSWORD` 现在至少 12 个字符**，不足时启动直接失败并说明原因。管理员口令是进入全部主机配置与凭据的唯一凭据，短口令配上在线爆破就是一道纸门。升级前先确认现有口令长度，否则容器会起不来。
 - **破坏性命令默认被拦截**：`rm` / `rmdir` / `unlink` / `shred` / `truncate` / `dd` / `mkfs*` / `shutdown` / `reboot` 等命令会被网关拒绝执行。升级后原本靠 `exec` 做清理的流程会收到明确拒绝，需要的话用 `ONESSH_DESTRUCTIVE_COMMANDS=allow` 关闭护栏。
 - **管理会话改为服务端状态后，升级会强制所有人重新登录一次**（旧格式 Cookie 直接失效）。无害但需知道。
@@ -13,6 +14,7 @@
 
 ### 新增
 
+- 破坏性命令限时放行：控制台新增「临时放行」页与 `GET/POST /api/v1/destructive-grants`、`POST /api/v1/destructive-grants/{id}/extend`、`DELETE /api/v1/destructive-grants/{id}`。放行条绑定令牌 + 主机 + 动词（支持 `mkfs*` 与 `*` 通配），一次放行 15 分钟、每次可再延长 15 分钟、自首次放行起最长 1 小时，到期自动失效，撤销立即生效；删除令牌或主机时一并清理。 被拦截的调用会新增生成待审批单：护栏改为一次收集命令里全部未放行的动词，按「令牌 + 主机 + 动词组」复用未处理的 pending 单（1 小时自动过期），返回 `ApprovalRequiredError` 带审批单号；新增 `GET /api/v1/destructive-approvals`、`POST /api/v1/destructive-approvals/{id}/approve`（`minutes` 为 15/30/45/60，签发对应时长放行条）与 `POST /api/v1/destructive-approvals/{id}/reject`。批准不会自动重跑原命令。护栏改在 `execx.Run` 唯一出口按动词查询放行条，`exec`、`exec_many`、`script_run`、`job_start` 与 stdin 脚本检查共用同一判定；内部维护命令没有调用方作用域，不受放行条影响。签发、延长、撤销走管理面审计。
 - 审计保留与导出：`ONESSH_AUDIT_RETENTION_DAYS`（默认 180 天，`0` 永久保留）到点自动清理；`GET /api/v1/audit/export?format=csv|json` 按与列表一致的筛选条件流式导出（单次上限 10 万行，响应头 `X-OnesSH-Export-Limit` 声明上限；超出时用 `before` 游标分批导出）。CSV 里 `=`/`+`/`-`/`@` 开头的单元格加前导单引号——审计内容外部可控，导出后被表格软件打开就是一条公式注入路径。
 - 动态客户端注册收紧：按来源限速（每分钟 20 个）、客户端总量上限 1000、注册时清理 7 天内从未换到令牌的客户端；新增 `GET /api/v1/oauth-clients` 与 `DELETE /api/v1/oauth-clients/{client_id}`，撤销会连同该客户端的访问令牌、授权码与刷新令牌一起删除（`tokens` 表没有指向 `oauth_clients` 的外键，不显式删就是「删了配置、令牌还能用」）。OAuth 同意页现在显示客户端注册时间，一小时内注册的用警示色提示「未经管理员审核」——动态注册匿名开放，这是同意钓鱼的主要入口。
 - 终端链接协议白名单：应用入口给 `window.open` 包了一层，只放行 `http(s)` 与站内相对路径。终端里的 OSC 8 链接内容由远端主机决定，第三方库会直接 `window.open(uri)` 不校验协议。

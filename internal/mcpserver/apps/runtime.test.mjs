@@ -5,7 +5,7 @@
 // 真的执行起来，覆盖三件不能出错的事：
 //   1. ui/* 握手与通知的报文形状（宿主据此决定给不给能力、怎么排版）；
 //   2. 只读回调白名单（这是卡片唯一能主动触碰服务端的地方）；
-//   3. 32 张卡片对真实样例数据的渲染不抛异常、不静默空白。
+//   3. 25 张卡片对真实样例数据的渲染不抛异常、不静默空白。
 //
 // 跑法：node --test internal/mcpserver/apps/runtime.test.mjs
 
@@ -28,7 +28,6 @@ const GROUPS = {
   jobs: ['job_start', 'job_list', 'job_status', 'job_logs', 'job_kill'],
   files: ['file_read', 'file_write', 'file_edit', 'file_list', 'file_transfer'],
   search: ['grep', 'find'],
-  memory: ['memory_remember', 'memory_recall', 'memory_list', 'memory_update', 'memory_forget', 'memory_stats', 'memory_sleep'],
   monitor: ['host_status'],
   image: ['image_view'],
 };
@@ -188,12 +187,12 @@ test('只读白名单：破坏性工具一律不能从卡片发起', async () =>
   const card = await boot('file_list');
   const ctx = await card.ctx();
   const allowed = ['hosts_list', 'hosts_manage_list', 'file_list', 'file_read', 'output_read',
-    'job_list', 'job_status', 'job_logs', 'host_status', 'memory_list', 'memory_stats', 'memory_recall'];
+    'job_list', 'job_status', 'job_logs', 'host_status'];
   // grep / find 虽然只读，但可能向远端上传临时 helper、开销也不确定，
   // 不适合由界面随手触发，所以同样不在白名单里。
   const forbidden = ['exec', 'exec_many', 'job_start', 'job_kill', 'file_write', 'file_edit', 'file_transfer',
     'host_create', 'host_update', 'host_delete', 'host_test', 'host_reset_fingerprint', 'session_env',
-    'memory_remember', 'memory_update', 'memory_forget', 'memory_sleep', 'image_view', 'grep', 'find'];
+    'image_view', 'grep', 'find'];
   assert.equal(allowed.length + forbidden.length, ALL_TOOLS.length, '白名单与禁用名单应当覆盖全部工具');
   for (const name of allowed) assert.ok(ctx.can(name), name + ' 应当允许卡片回调');
   for (const name of forbidden) {
@@ -242,7 +241,7 @@ test('握手失败也要渲染后到的结果', async () => {
   assert.ok(env.root.querySelector('.card'), '宿主不握手时也必须把结果渲染出来');
 });
 
-test('32 张卡片都能渲染真实样例，成功态与错误态都不抛异常', async () => {
+test('25 张卡片都能渲染真实样例，成功态与错误态都不抛异常', async () => {
   const files = readdirSync(FIXTURES).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5)).sort();
   assert.deepEqual(files, ALL_TOOLS.slice().sort(), '样例数据必须与工具清单一一对应');
   for (const tool of ALL_TOOLS) {

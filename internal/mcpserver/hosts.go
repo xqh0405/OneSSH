@@ -89,7 +89,7 @@ func (s *Server) registerHosts() {
 	registerGlobal[HostUpdateInput, ManagedHostItem](s, &mcp.Tool{
 		Name:        "host_update",
 		Title:       "替换主机配置",
-		Description: "整体替换一台 SSH 主机的配置：host 指定当前名称，其余字段是替换后的完整值，未提供的字段按空值处理，因此改一个字段也要把其他字段一并回填（可先用 hosts_manage_list 取当前值）。name 与 host 不同即完成改名，主机记忆与授权按 ID 保留。jump_host 同样按整体替换处理，省略即改回直连。需要 manage_hosts 权限。",
+		Description: "整体替换一台 SSH 主机的配置：host 指定当前名称，其余字段是替换后的完整值，未提供的字段按空值处理，因此改一个字段也要把其他字段一并回填（可先用 hosts_manage_list 取当前值）。name 与 host 不同即完成改名，主机授权与已有关联记录按 ID 保留。jump_host 同样按整体替换处理，省略即改回直连。需要 manage_hosts 权限。",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), IdempotentHint: true, OpenWorldHint: new(false)},
 	}, s.hostUpdate)
 	register[HostRefInput, execx.Result](s, &mcp.Tool{
@@ -107,7 +107,7 @@ func (s *Server) registerHosts() {
 	registerGlobal[HostRefInput, OKOutput](s, &mcp.Tool{
 		Name:        "host_delete",
 		Title:       "删除主机",
-		Description: "删除主机配置及其令牌授权、持久会话、后台任务记录、监控指标和该主机 bank 的全部记忆，不可撤销。被其他主机用作跳板的主机不能删除，需先解除依赖。仅在主机确实下线时使用；只是临时不用请改为关闭 monitor_enabled。需要 manage_hosts 权限。",
+		Description: "删除主机配置及其令牌授权、持久会话、后台任务记录与监控指标，不可撤销。被其他主机用作跳板的主机不能删除，需先解除依赖。仅在主机确实下线时使用；只是临时不用请改为关闭 monitor_enabled。需要 manage_hosts 权限。",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), IdempotentHint: false, OpenWorldHint: new(false)},
 	}, s.hostDelete)
 }

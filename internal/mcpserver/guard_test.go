@@ -58,3 +58,105 @@ func TestJobStartBlocksDestructiveCommand(t *testing.T) {
 		t.Fatalf("放开后仍被护栏拦截: %s", textOf(result))
 	}
 }
+
+// 限时放行条生效时，job_start 的原始命令检查与后续 execx.Run 检查都应放行；
+// 放行条只覆盖指定令牌、主机与动词，换主机或换动词仍然拦截。
+func TestJobStartHonorsDestructiveGrant(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	server, st, _ := newTestServerDeps(t, Options{})
+	host, err := st.CreateHost(ctx, store.Host{Name: "web", Addr: "127.0.0.1", Port: 65000, Username: "root", AuthType: "password"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := st.CreateHost(ctx, store.Host{Name: "other", Addr: "127.0.0.1", Port: 65000, Username: "root", AuthType: "password"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	principal := Principal{Token: store.Token{ID: 1, Name: "agent"}, Hosts: map[string]store.Host{"web": host, "other": other}, Store: st}
+	server.MCP.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			return next(context.WithValue(ctx, principalKey{}, principal), method, req)
+		}
+	})
+	session := connectClient(t, ctx, server)
+
+	if _, err := st.CreateDestructiveGrant(ctx, 1, host.ID, []string{"rm"}, "测试放行", time.Now().Unix()); err != nil {
+		t.Fatal(err)
+	}
+	call := func(t *testing.T, hostName, command string) *mcp.CallToolResult {
+		t.Helper()
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "job_start", Arguments: map[string]any{
+			"host":    hostName,
+			"command": command,
+		}})
+		if err != nil {
+			t.Fatalf("调用失败: %v", err)
+		}
+		return result
+	}
+
+	// 放行 rm 后不该再被护栏拒绝：目标端口没人监听，错误来自建连而不是护栏
+	result := call(t, "web", "rm -rf /tmp/x")
+	if result.IsError && strings.Contains(textOf(result), "破坏性") {
+		t.Fatalf("已签发放行条仍被拦截: %s", textOf(result))
+	}
+	// 未放行的动词仍然拦截
+	result = call(t, "web", "dd if=/dev/zero of=/dev/sda")
+	if !result.IsError || !strings.Contains(textOf(result), "破坏性") {
+		t.Fatalf("未放行的动词应被拦截: %+v", result.Content)
+	}
+	// 放行条不跨主机
+	result = call(t, "other", "rm -rf /tmp/x")
+	if !result.IsError || !strings.Contains(textOf(result), "破坏性") {
+		t.Fatalf("换主机仍应拦截: %+v", result.Content)
+	}
+}
+
+// 被拦截的调用应自动生成待审批单；批准后签发对应时长的放行条，重新发起即可通过护栏。
+func TestDestructiveApprovalFlow(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	server, st, _ := newTestServerDeps(t, Options{})
+	host, err := st.CreateHost(ctx, store.Host{Name: "web", Addr: "127.0.0.1", Port: 65000, Username: "root", AuthType: "password"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	principal := Principal{Token: store.Token{ID: 1, Name: "agent"}, Hosts: map[string]store.Host{"web": host}, Store: st}
+	server.MCP.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			return next(context.WithValue(ctx, principalKey{}, principal), method, req)
+		}
+	})
+	session := connectClient(t, ctx, server)
+	call := func(command string) *mcp.CallToolResult {
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "job_start", Arguments: map[string]any{
+			"host":    "web",
+			"command": command,
+		}})
+		if err != nil {
+			t.Fatalf("调用失败: %v", err)
+		}
+		return result
+	}
+
+	result := call("rm -rf /tmp/x && shutdown -h now")
+	if !result.IsError || !strings.Contains(textOf(result), "审批单") {
+		t.Fatalf("拦截应生成审批单并返回编号: %+v", result.Content)
+	}
+	pending, err := st.ListPendingDestructiveApprovals(ctx, time.Now().Unix())
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("应生成 1 条待审批单: %+v %v", pending, err)
+	}
+	if len(pending[0].Verbs) != 2 || pending[0].Tool != "job_start" {
+		t.Fatalf("审批单应记录全部动词与工具: %+v", pending[0])
+	}
+	if _, _, err := st.ApproveDestructiveApproval(ctx, pending[0].ID, 30, time.Now().Unix()); err != nil {
+		t.Fatal(err)
+	}
+	// 批准后重新发起：不再被护栏拦截（端口没人监听，错误来自建连）
+	result = call("rm -rf /tmp/x && shutdown -h now")
+	if result.IsError && strings.Contains(textOf(result), "破坏性") {
+		t.Fatalf("批准后仍被护栏拦截: %s", textOf(result))
+	}
+}

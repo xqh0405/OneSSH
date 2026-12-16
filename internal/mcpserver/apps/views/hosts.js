@@ -92,7 +92,7 @@
   }
 
   // 这里曾经把文本和 title 写反了：整列 19 个字符的绝对时间既把表格撑宽一列，又和
-  // file_list 的「修改时间」、job_list 的「开始/结束」、memory_stats 的「最后写入」
+  // file_list 的「修改时间」、job_list 的「开始/结束」
   // 撞成两种写法 —— 三张卡并排时同一列位置一会儿是「8 小时前」一会儿是长串日期。
   // 全站规则：表格单元格一律「相对时间当文本 + 绝对时间挂 title」，绝对时间只在
   // kv 明细块里（job_status 的开始/结束、host_create 的创建时间）直接写出来。
@@ -438,8 +438,8 @@
       // 「不可撤销」的分量由下面那条 danger note 来承担。
       status: ok ? ui.pill("ok", t("已删除", "Deleted")) : ui.pill("muted", t("未删除", "Not deleted")),
       body: ok
-        ? ui.note(t("该主机的令牌授权、持久会话、后台任务记录、监控指标与记忆 bank 已一并删除，无法撤销",
-          "Its token grants, persistent sessions, background job records, monitoring metrics and memory bank were removed as well; this cannot be undone"), "danger")
+        ? ui.note(t("该主机的令牌授权、持久会话、后台任务记录与监控指标已一并删除，无法撤销",
+          "Its token grants, persistent sessions, background job records and monitoring metrics were removed as well; this cannot be undone"), "danger")
         : ui.empty(t("网关没有确认删除结果", "The gateway did not confirm the deletion"))
     });
   });

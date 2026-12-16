@@ -1,11 +1,11 @@
 import {
-  Brain,
   Broadcast,
   ChartLine,
   FileCode,
   FolderOpen,
   HardDrives,
   Key,
+  LockOpen,
   Pulse,
   SquaresFour,
   Terminal,
@@ -24,6 +24,7 @@ export const navGroups: NavGroup[] = [
       { to: '/hosts', label: '主机', icon: HardDrives },
       { to: '/keys', label: '密钥', icon: Key },
       { to: '/tokens', label: '令牌', icon: Ticket },
+      { to: '/destructive-grants', label: '临时放行', icon: LockOpen },
     ],
   },
   {
@@ -40,7 +41,6 @@ export const navGroups: NavGroup[] = [
     items: [
       { to: '/activity', label: '活动', icon: Pulse },
       { to: '/metrics', label: '指标', icon: ChartLine },
-      { to: '/memories', label: '记忆', icon: Brain },
     ],
   },
 ]

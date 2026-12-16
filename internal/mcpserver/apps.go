@@ -81,14 +81,6 @@ var appBindings = []appBinding{
 	{Tool: "grep", View: "search", Title: "内容搜索", Summary: "按文件分组的匹配行与上下文", Invoking: "正在搜索内容…", Invoked: "内容搜索完成"},
 	{Tool: "find", View: "search", Title: "路径查找", Summary: "按 glob 命中的路径列表", Invoking: "正在查找路径…", Invoked: "路径查找完成"},
 
-	{Tool: "memory_remember", View: "memory", Title: "保存记忆", Summary: "写入长期记忆的结果", Invoking: "正在保存记忆…", Invoked: "记忆已保存"},
-	{Tool: "memory_recall", View: "memory", Title: "召回记忆", Summary: "按问题检索到的记忆与评分", Invoking: "正在召回记忆…", Invoked: "记忆已召回", Callable: true},
-	{Tool: "memory_list", View: "memory", Title: "记忆列表", Summary: "某个 bank 的记忆分页", Invoking: "正在读取记忆…", Invoked: "记忆已读取", Callable: true},
-	{Tool: "memory_update", View: "memory", Title: "更新记忆", Summary: "记忆修改结果", Invoking: "正在更新记忆…", Invoked: "记忆已更新"},
-	{Tool: "memory_forget", View: "memory", Title: "删除记忆", Summary: "记忆删除结果", Invoking: "正在删除记忆…", Invoked: "记忆已删除"},
-	{Tool: "memory_stats", View: "memory", Title: "记忆统计", Summary: "各 bank 的条数与向量覆盖率", Invoking: "正在统计记忆…", Invoked: "记忆统计完成", Callable: true},
-	{Tool: "memory_sleep", View: "memory", Title: "记忆维护", Summary: "去重、衰减与清理的数量", Invoking: "正在整理记忆…", Invoked: "记忆整理完成"},
-
 	{Tool: "script_save", View: "scripts", Title: "保存脚本", Summary: "脚本库保存结果与是否覆盖", Invoking: "正在保存脚本…", Invoked: "脚本已保存"},
 	{Tool: "script_list", View: "scripts", Title: "脚本列表", Summary: "脚本库里的名称、说明与更新时间", Invoking: "正在读取脚本库…", Invoked: "脚本库已读取", Callable: true},
 	{Tool: "script_get", View: "scripts", Title: "读取脚本", Summary: "脚本文本与时间戳", Invoking: "正在读取脚本…", Invoked: "脚本已读取", Callable: true},

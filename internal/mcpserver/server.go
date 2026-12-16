@@ -17,7 +17,6 @@ import (
 	"onessh/internal/files"
 	"onessh/internal/hostmanager"
 	"onessh/internal/jobs"
-	"onessh/internal/memoryx"
 	"onessh/internal/monitor"
 	"onessh/internal/searchx"
 	"onessh/internal/sshpool"
@@ -35,11 +34,8 @@ type Server struct {
 	Files         *files.Manager
 	Jobs          *jobs.Manager
 	Monitor       *monitor.Manager
-	Memory        *memoryx.Engine
 	apps          *appCatalog
 	disabledTools toolgroups.Disabled
-	// allowDestructive 关闭破坏性命令护栏；由实例配置决定，工具层据此做包装命令的检查。
-	allowDestructive bool
 	// globalTools 记录用 registerGlobal 注册（不受执行范围约束）的工具名，
 	// 只用于测试把「放宽授权的清单」钉住。
 	globalTools []string
@@ -66,8 +62,37 @@ type Options struct {
 	AuditRetention time.Duration
 }
 
-func New(st *store.Store, pool *sshpool.Pool, bus *events.Bus, hosts *hostmanager.Manager, memory *memoryx.Engine, opts Options) *Server {
-	s := &Server{Store: st, Pool: pool, Events: bus, HostManager: hosts, Memory: memory, Exec: execx.New(opts.DataDir, execx.CommandPolicy{AllowDestructive: opts.AllowDestructive}), disabledTools: opts.DisabledTools, allowDestructive: opts.AllowDestructive, publicURL: opts.PublicURL}
+func New(st *store.Store, pool *sshpool.Pool, bus *events.Bus, hosts *hostmanager.Manager, opts Options) *Server {
+	// 限时放行条按「令牌 + 主机」查，只在命令命中破坏性动词时才会落到这里查询；
+	// 查询失败按拦截处理（fail-closed），不能因为存储出错就变成全部放行。
+	allowVerb := func(ctx context.Context, verb string) bool {
+		scope, ok := execx.GrantScopeFromContext(ctx)
+		if !ok {
+			return false
+		}
+		allowed, err := st.DestructiveGrantAllows(ctx, scope.TokenID, scope.HostID, verb, time.Now().Unix())
+		if err != nil {
+			log.Printf("查询破坏性命令限时放行失败: %v", err)
+			return false
+		}
+		return allowed
+	}
+	// 被拦截时生成待审批单：同一「令牌 + 主机 + 动词组」复用同一条待审批记录。
+	// 没有调用方作用域的内部维护命令不发审批单，保持直接拦截。
+	onBlocked := func(ctx context.Context, command string, verbs []string) error {
+		fallback := execx.DeniedCommandError{Verb: verbs[0], Verbs: verbs}
+		scope, ok := execx.GrantScopeFromContext(ctx)
+		if !ok {
+			return fallback
+		}
+		approval, err := st.CreateOrReuseDestructiveApproval(ctx, scope.TokenID, scope.HostID, verbs, commandPreview(command), scope.Tool, time.Now().Unix())
+		if err != nil {
+			log.Printf("创建破坏性命令审批单失败: %v", err)
+			return fallback
+		}
+		return execx.ApprovalRequiredError{ApprovalID: approval.ID, Verbs: verbs}
+	}
+	s := &Server{Store: st, Pool: pool, Events: bus, HostManager: hosts, Exec: execx.New(opts.DataDir, execx.CommandPolicy{AllowDestructive: opts.AllowDestructive, AllowVerb: allowVerb, OnBlocked: onBlocked}), disabledTools: opts.DisabledTools, publicURL: opts.PublicURL}
 	if err := st.RecoverInterruptedCommandRuns(context.Background(), time.Now().UnixMilli()); err != nil {
 		log.Printf("恢复中断的命令执行记录失败: %v", err)
 	}
@@ -98,9 +123,6 @@ func New(st *store.Store, pool *sshpool.Pool, bus *events.Bus, hosts *hostmanage
 	}
 	if on(toolgroups.Search) {
 		s.registerSearch(searchx.New(pool, s.Files.Clients, opts.SearchHelper))
-	}
-	if on(toolgroups.Memory) {
-		s.registerMemory()
 	}
 	if on(toolgroups.Scripts) {
 		s.registerScripts()

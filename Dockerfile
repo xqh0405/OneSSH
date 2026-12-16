@@ -10,6 +10,10 @@ WORKDIR /src
 ARG TARGETOS
 ARG TARGETARCH
 ARG VERSION=dev
+# 模块源默认与官方一致；国内网络构建时传 --build-arg GOPROXY=https://goproxy.cn,direct，
+# 否则 go mod download 会卡在 proxy.golang.org 上直到超时。
+ARG GOPROXY=https://proxy.golang.org,direct
+ENV GOPROXY=${GOPROXY}
 COPY go.mod go.sum* ./
 RUN go mod download
 COPY . .

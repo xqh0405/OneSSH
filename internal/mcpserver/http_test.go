@@ -187,10 +187,9 @@ func TestHandlerUsesModernStatelessTransport(t *testing.T) {
 	}
 	instructions := session.InitializeResult().Instructions
 	// instructions 是 Agent 唯一能在调用前读到的全局说明：授权入口、工具选型、长任务与截断输出的处置、
-	// 以及记忆读写与安全红线都必须写进去，缺一项模型就会退回 exec 硬拼命令或凭空猜测。
+	// 以及脚本库与安全红线都必须写进去，缺一项模型就会退回 exec 硬拼命令或凭空猜测。
 	required := []string{
 		"hosts_list", "manage_hosts", "job_start", "output_read", "file_edit", "exec_many",
-		"memory_recall", "memory_remember", "memory_update", "memory_forget",
 		"script_run", "script_list",
 		"不得保存密码", "不得替代现场",
 	}

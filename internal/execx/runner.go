@@ -58,6 +58,25 @@ func New(dataDir string, policy CommandPolicy) *Runner {
 	return &Runner{dataDir: dataDir, policy: policy}
 }
 
+// CheckCommand 按当前策略检查一段命令文本。ctx 里带着调用方作用域（令牌 + 主机）时，
+// 命中破坏性动词会询问 AllowVerb 是否已由限时放行条覆盖；全局放行开关优先。
+// 存在未放行动词时交给 OnBlocked 生成审批单，未配置时返回 DeniedCommandError。
+func (r *Runner) CheckCommand(ctx context.Context, command string) error {
+	if r.policy.AllowDestructive {
+		return nil
+	}
+	verbs := collectDeniedVerbs(ctx, command, 0, r.policy.AllowVerb)
+	if len(verbs) == 0 {
+		return nil
+	}
+	if r.policy.OnBlocked != nil {
+		if err := r.policy.OnBlocked(ctx, command, verbs); err != nil {
+			return err
+		}
+	}
+	return DeniedCommandError{Verb: verbs[0], Verbs: verbs}
+}
+
 func (r *Runner) CleanupArtifacts(cutoff time.Time) (int, error) {
 	dir := filepath.Join(r.dataDir, "artifacts")
 	entries, err := os.ReadDir(dir)
@@ -284,15 +303,13 @@ func (r *Runner) Run(ctx context.Context, client *ssh.Client, command, cwd strin
 	// 破坏性命令护栏：这是误操作护栏而不是安全边界（见 guard.go 顶部说明）。
 	// 放在这里是因为 Run 是所有远端执行的唯一出口——exec、批量执行、脚本库、
 	// 后台任务的清理脚本都从这里过。
-	if !r.policy.AllowDestructive {
-		if err := CheckCommand(command); err != nil {
+	if err := r.CheckCommand(ctx, command); err != nil {
+		return Result{}, err
+	}
+	// stdin 只有在会被当成脚本执行时才检查；`cat > 文件` 的数据里出现 rm 字样是正常的。
+	if len(opt.Stdin) > 0 && stdinRunsScript(command) {
+		if err := r.CheckCommand(ctx, string(opt.Stdin)); err != nil {
 			return Result{}, err
-		}
-		// stdin 只有在会被当成脚本执行时才检查；`cat > 文件` 的数据里出现 rm 字样是正常的。
-		if len(opt.Stdin) > 0 && stdinRunsScript(command) {
-			if err := CheckCommand(string(opt.Stdin)); err != nil {
-				return Result{}, err
-			}
 		}
 	}
 	if opt.Timeout <= 0 {

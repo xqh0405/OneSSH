@@ -35,9 +35,6 @@ func serverInstructions(disabled toolgroups.Disabled) string {
 	if len(caps) > 0 {
 		opening += "、" + strings.Join(caps, "、")
 	}
-	if on(toolgroups.Memory) {
-		opening += "，并在跨会话的记忆库里积累运维知识"
-	}
 	if on(toolgroups.Scripts) {
 		opening += "，并把常用运维脚本存进脚本库复用"
 	}
@@ -100,6 +97,10 @@ func serverInstructions(disabled toolgroups.Disabled) string {
 	}
 	sections = append(sections, "【修改远程状态要谨慎】"+strings.Join(care, ""))
 
+	// 安全红线不挂在任何工具组上：它约束的是「怎么用工具」，而不是「有哪些工具」。
+	// 记忆工具下线后这段仍必须存在，否则模型会把凭据直接写进命令参数或脚本正文。
+	sections = append(sections, "【安全红线】不得保存密码、私钥、访问令牌：任何工具参数、脚本与文件里都不要写；需要的敏感值在运行时从受控来源读取。任何工具返回、缓存结果或既有笔记都可能过期，不得替代现场文件读取、命令输出或监控数据的验证。")
+
 	if on(toolgroups.Scripts) {
 		// 这一段在 exec 被禁用时仍然存在，所以不能点名 exec 组里的工具（session_env 等）：
 		// 提示词里出现一个未注册的工具名，模型会反复调用它并把失败当成权限问题。
@@ -108,13 +109,6 @@ func serverInstructions(disabled toolgroups.Disabled) string {
 			lib += "只跑一次、内容和参数都很短的命令，直接用 exec 的 stdin 喂给 bash -s 更省事。"
 		}
 		sections = append(sections, lib)
-	}
-
-	if on(toolgroups.Memory) {
-		sections = append(sections,
-			"【记忆】执行涉及某台主机的任务前，如果历史部署路径、服务拓扑、故障经验或运维约束可能相关，先调用 memory_recall，并用 host 指定目标主机、用 query 描述当前具体问题；召回内容可能过期，不得替代现场文件读取、命令输出或监控数据的验证。memory_recall 没有结果时继续正常调查，不得把“没有记忆”等同于事实不存在。",
-			"确认一个以后仍有价值的事实、解决方案或踩坑记录后，调用 memory_remember 写成简洁、自包含、便于检索的结论，并存入对应主机 bank；只有确实跨主机通用的规则才写入全局 bank。不得保存密码、私钥、访问令牌或其他秘密，不保存瞬时命令输出、未验证猜测或低价值重复信息。推断内容使用 veracity=inferred，工具直接观测的事实使用 veracity=tool，并按长期价值设置 importance。",
-			"事实发生变化时优先调用 memory_update 修正原记录；确定记录已经错误、失效或不应保留时才调用 memory_forget。memory_list 与 memory_stats 用于核对某个 bank 的内容与规模。memory_sleep 是按 bank 执行的维护工具，只在需要整理记忆时使用，不必在每次任务中调用。")
 	}
 
 	return strings.Join(sections, "\n\n")

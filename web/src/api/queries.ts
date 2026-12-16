@@ -11,6 +11,9 @@ import type {
   Audit,
   CommandOutputChunk,
   CommandRun,
+  DestructiveApproval,
+  DestructiveGrant,
+  DestructiveGrantPayload,
   FileEntry,
   Host,
   HostPayload,
@@ -18,8 +21,6 @@ import type {
   KeyPayload,
   KeyPrivateKey,
   KeyRotation,
-  MemoryBankStat,
-  MemoryRow,
   Metric,
   RotateKeyPayload,
   RotateKeyResult,
@@ -45,12 +46,9 @@ export const queryKeys = {
   commandOutput: (id: string, stream: string) => ['command-runs', 'output', id, stream] as const,
   metrics: (hostId: number, hours: number) => ['metrics', hostId, hours] as const,
   sftp: (hostId: number, path: string) => ['sftp', hostId, path] as const,
-  /** 记忆列表与统计共用 ['memories'] 前缀：删除后一次前缀失效即可覆盖所有筛选与翻页缓存 */
-  memories: ['memories'] as const,
-  memoryList: (hostId: number | 'all', q: string, limit: number, offset: number) =>
-    ['memories', 'list', hostId, q, limit, offset] as const,
-  memoryStats: ['memories', 'stats'] as const,
   /** 脚本列表、详情共用 ['scripts'] 前缀：增删改后一次前缀失效覆盖全部缓存 */
+  destructiveGrants: ['destructive-grants'] as const,
+  destructiveApprovals: ['destructive-approvals'] as const,
   scripts: ['scripts'] as const,
   script: (id: number) => ['scripts', 'detail', id] as const,
 }
@@ -225,28 +223,6 @@ export const useSftpList = (hostId: number | undefined, path: string) =>
     retry: false,
   })
 
-/** hostId 缺省 = 全部记忆库，0 = 全局库，其余 = 该主机库 */
-export type MemoryFilter = { hostId?: number; q?: string; limit?: number; offset?: number }
-
-/**
- * 翻页与搜索沿用上一页数据（keepPreviousData）：记忆列表是阅读型页面，
- * 每改一次筛选就整块塌成骨架屏会让人丢失阅读位置，改为原地渐隐更稳。
- */
-export const useMemories = ({ hostId, q = '', limit = 50, offset = 0 }: MemoryFilter = {}) =>
-  useQuery({
-    queryKey: queryKeys.memoryList(hostId ?? 'all', q, limit, offset),
-    queryFn: () => {
-      const params = new URLSearchParams({ limit: String(limit), offset: String(offset) })
-      if (hostId != null) params.set('host_id', String(hostId))
-      if (q) params.set('q', q)
-      return api<MemoryRow[]>(`/memories?${params}`)
-    },
-    placeholderData: keepPreviousData,
-  })
-
-export const useMemoryStats = () =>
-  useQuery({ queryKey: queryKeys.memoryStats, queryFn: () => api<MemoryBankStat[]>('/memories/stats') })
-
 /* ── 主机 ───────────────────────────────────────────────────────── */
 
 export const useSaveHost = (id?: number) =>
@@ -358,18 +334,75 @@ export const useKillJob = () =>
 export const useKillJobs = () =>
   useBatchMutation<string>((id) => post(`/jobs/${id}/kill`, {}), queryKeys.jobs, '终止')
 
-/* ── 记忆 ───────────────────────────────────────────────────────── */
+/* ── 临时放行（破坏性命令） ─────────────────────────────────────── */
 
-/** 删除同时改变列表与库统计，故失效整个 ['memories'] 前缀而不是单条列表 key */
-export const useDeleteMemory = () =>
-  useInvalidatingMutation<number, void>(
-    (id) => del(`/memories/${id}`),
-    queryKeys.memories,
-    '记忆已删除',
+export const useDestructiveGrants = () =>
+  useQuery({
+    queryKey: queryKeys.destructiveGrants,
+    queryFn: () => api<DestructiveGrant[]>('/destructive-grants'),
+    // 列表里带倒计时：过期条目靠定时刷新退场，倒计时数字由页面本地每秒推进
+    refetchInterval: 5000,
+  })
+
+export const useCreateDestructiveGrant = () =>
+  useInvalidatingMutation<DestructiveGrantPayload, DestructiveGrant>(
+    (payload) => post<DestructiveGrant>('/destructive-grants', payload),
+    queryKeys.destructiveGrants,
+    '已放行 15 分钟',
   )
 
-export const useDeleteMemories = () =>
-  useBatchMutation<number>((id) => del(`/memories/${id}`), queryKeys.memories, '删除')
+export const useExtendDestructiveGrant = () =>
+  useInvalidatingMutation<number, DestructiveGrant>(
+    (id) => post<DestructiveGrant>(`/destructive-grants/${id}/extend`, {}),
+    queryKeys.destructiveGrants,
+    '已延长 15 分钟',
+  )
+
+export const useRevokeDestructiveGrant = () =>
+  useInvalidatingMutation<number, void>(
+    (id) => del(`/destructive-grants/${id}`),
+    queryKeys.destructiveGrants,
+    '已撤销放行',
+  )
+
+/* ── 临时放行审批 ───────────────────────────────────────────────── */
+
+export const useDestructiveApprovals = () =>
+  useQuery({
+    queryKey: queryKeys.destructiveApprovals,
+    queryFn: () => api<DestructiveApproval[]>('/destructive-approvals'),
+    // 待审批列表要尽快出现：命令被拦后管理员需要马上看到
+    refetchInterval: 3000,
+  })
+
+export const useApproveDestructiveApproval = () => {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, minutes }: { id: number; minutes: number }) =>
+      post<{ approval: DestructiveApproval; grant: DestructiveGrant }>(
+        `/destructive-approvals/${id}/approve`,
+        { minutes },
+      ),
+    onSuccess: () => {
+      toast.success('已批准并签发放行')
+      void qc.invalidateQueries({ queryKey: queryKeys.destructiveApprovals })
+      void qc.invalidateQueries({ queryKey: queryKeys.destructiveGrants })
+    },
+    onError,
+  })
+}
+
+export const useRejectDestructiveApproval = () => {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: number) => post<DestructiveApproval>(`/destructive-approvals/${id}/reject`, {}),
+    onSuccess: () => {
+      toast.success('已拒绝审批')
+      void qc.invalidateQueries({ queryKey: queryKeys.destructiveApprovals })
+    },
+    onError,
+  })
+}
 
 /* ── 脚本库 ─────────────────────────────────────────────────────── */
 

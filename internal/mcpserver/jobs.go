@@ -73,6 +73,9 @@ func (s *Server) registerJobs(m *jobs.Manager) {
 		if strings.TrimSpace(in.Command) == "" {
 			return errorResult("command 不能为空"), JobStartOutput{}, nil
 		}
+		// 作用域带上令牌与主机：工具层与后续启动脚本的护栏都据此查询限时放行条与生成审批单。
+		ctx = execx.WithGrantScope(ctx, p.Token.ID, h.ID)
+		ctx = execx.WithGrantTool(ctx, "job_start")
 		if err := s.guardCommand(ctx, in.Command); err != nil {
 			return errorResult(err.Error()), JobStartOutput{}, nil
 		}

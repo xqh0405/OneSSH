@@ -81,6 +81,44 @@ export type Token = {
   token?: string
 }
 
+/** 破坏性命令限时放行条：一放 15 分钟，可每次延长 15 分钟，自首次放行起最长 1 小时 */
+export type DestructiveGrant = {
+  id: number
+  token_id: number
+  host_id: number
+  verbs: string[]
+  reason: string
+  created_at: number
+  /** 首次放行时刻，1 小时上限从它起算 */
+  first_at: number
+  expires_at: number
+  revoked_at?: number
+}
+
+/** 破坏性命令审批单：命令被拦截时生成，管理员批准后为对应令牌+主机+动词签发限时放行 */
+export type DestructiveApproval = {
+  id: number
+  token_id: number
+  host_id: number
+  verbs: string[]
+  command_preview: string
+  tool: string
+  status: 'pending' | 'approved' | 'rejected' | 'expired' | string
+  created_at: number
+  last_seen_at: number
+  seen_count: number
+  expires_at: number
+  decided_at?: number
+  grant_id?: number
+}
+
+export type DestructiveGrantPayload = {
+  token_id: number
+  host_id: number
+  verbs: string[]
+  reason: string
+}
+
 export type JobStatus = {
   job: {
     id: string
@@ -173,32 +211,6 @@ export type CommandOutputChunk = {
   next_offset_bytes: number
   total_bytes: number
   complete: boolean
-}
-
-/** 记忆行：host_id 为 null 即全局记忆库；host_name 由后端 LEFT JOIN 带出 */
-export type MemoryRow = {
-  id: number
-  host_id: number | null
-  host_name: string | null
-  content: string
-  source: string
-  /** 0–1 连续值 */
-  importance: number
-  /** stated | inferred | tool | unknown，后端可扩展故不收窄为联合类型 */
-  veracity: string
-  created_at: number
-  updated_at: number
-  recall_count: number
-}
-
-/** 按记忆库聚合的统计；host_id 为 null 即全局库 */
-export type MemoryBankStat = {
-  host_id: number | null
-  host_name: string | null
-  count: number
-  /** 已生成向量的条数，未配置 embedding 时恒为 0 */
-  embedded: number
-  last_written: number | null
 }
 
 /** SSE 事件流载荷 */

@@ -177,6 +177,11 @@ func (s *Server) registerScripts() {
 		if err != nil {
 			return errorResult(err.Error()), ScriptRunOutput{}, nil
 		}
+		if p, ok := FromContext(ctx); ok {
+			// 脚本正文走 stdin 交给解释器，护栏在 execx.Run 里按此作用域查询放行条与生成审批单。
+			ctx = execx.WithGrantScope(ctx, p.Token.ID, h.ID)
+			ctx = execx.WithGrantTool(ctx, "script_run")
+		}
 		name := strings.TrimSpace(in.Name)
 		script, err := s.Store.GetScriptByName(ctx, name)
 		if err != nil {

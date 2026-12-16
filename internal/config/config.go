@@ -19,18 +19,15 @@ import (
 const MinAdminPasswordLength = 12
 
 type Config struct {
-	MasterKey       []byte
-	AdminPassword   string
-	Listen          string
-	DataDir         string
-	PublicURL       string
-	PollInterval    time.Duration
-	EmbeddingAPIURL string
-	EmbeddingAPIKey string
-	EmbeddingModel  string
-	SearchHelper    bool
-	MCPApps         bool
-	DisabledTools   toolgroups.Disabled
+	MasterKey     []byte
+	AdminPassword string
+	Listen        string
+	DataDir       string
+	PublicURL     string
+	PollInterval  time.Duration
+	SearchHelper  bool
+	MCPApps       bool
+	DisabledTools toolgroups.Disabled
 	// AuditRetentionDays 是审计记录的保留天数，0 表示永久保留。
 	AuditRetentionDays int
 	// AllowDestructive 关闭破坏性命令护栏（rm / dd / shutdown 等）。默认关闭拦截开关，
@@ -77,9 +74,6 @@ func Load() (Config, error) {
 	cfg.Listen = envDefault("ONESSH_LISTEN", ":8866")
 	cfg.DataDir = envDefault("ONESSH_DATA_DIR", "/data")
 	cfg.PublicURL = os.Getenv("ONESSH_PUBLIC_URL")
-	cfg.EmbeddingAPIURL = strings.TrimRight(os.Getenv("ONESSH_EMBEDDING_API_URL"), "/")
-	cfg.EmbeddingAPIKey = os.Getenv("ONESSH_EMBEDDING_API_KEY")
-	cfg.EmbeddingModel = os.Getenv("ONESSH_EMBEDDING_MODEL")
 	switch envDefault("ONESSH_SEARCH_HELPER", "auto") {
 	case "auto":
 		cfg.SearchHelper = true

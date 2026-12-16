@@ -15,7 +15,7 @@ import (
 )
 
 // migrationCount 是当前迁移条数。新增迁移时只改这里，避免六个用例各改一遍字面量。
-const migrationCount = 21
+const migrationCount = 23
 
 func TestOpenCreatesSchema(t *testing.T) {
 	s, err := Open(t.TempDir())
@@ -23,6 +23,8 @@ func TestOpenCreatesSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	// memories / memories_fts 属于已经下线的记忆功能，但迁移 0006 保留不动，
+	// 表仍会被建出来；删除主机时的孤儿行清理也还依赖它存在，所以一并断言。
 	for _, table := range []string{"keys", "hosts", "tokens", "sessions", "jobs", "audit", "command_runs", "metrics", "oauth_clients", "oauth_authorization_codes", "oauth_refresh_tokens", "memories", "memories_fts"} {
 		var name string
 		if err := s.DB.QueryRowContext(context.Background(), `SELECT name FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&name); err != nil {
@@ -732,10 +734,10 @@ func TestDeleteHostProtectsRunningJobsAndCleansReferences(t *testing.T) {
 	if _, err = st.DB.ExecContext(ctx, `INSERT INTO metrics(host_id,ts) VALUES(?,?)`, host.ID, 1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = st.AddMemory(ctx, Memory{
-		HostID: sql.NullInt64{Int64: host.ID, Valid: true}, Content: "主机删除时一并清理",
-		Source: "test", Importance: 0.5, Veracity: "stated", CreatedAt: 1, UpdatedAt: 1,
-	}); err != nil {
+	// 记忆功能已下线，但旧库里仍有历史行，删主机时必须一并清掉，否则留下孤儿。
+	// 这里直接写表而不是走 store 方法：对应的写接口随功能一起删了，只剩清理语句还在。
+	if _, err = st.DB.ExecContext(ctx, `INSERT INTO memories(host_id,content,source,importance,veracity,created_at,updated_at) VALUES(?,?,?,?,?,?,?)`,
+		host.ID, "历史记忆行", "test", 0.5, "stated", 1, 1); err != nil {
 		t.Fatal(err)
 	}
 	if err = st.DeleteHost(ctx, host.ID); err != ErrHostHasRunningJobs {
@@ -779,80 +781,6 @@ func TestDeleteHostProtectsRunningJobsAndCleansReferences(t *testing.T) {
 	}
 	if len(hosts) != 0 {
 		t.Fatalf("旧令牌授权附着到替代主机: %#v", hosts)
-	}
-}
-
-func TestMemoryCRUDAndFTS(t *testing.T) {
-	ctx := context.Background()
-	st, err := Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	host, err := st.CreateHost(ctx, Host{Name: "memory-host", Addr: "127.0.0.1", Port: 22, Username: "user", AuthType: "password"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	hostID := sql.NullInt64{Int64: host.ID, Valid: true}
-	id, err := st.AddMemory(ctx, Memory{
-		HostID: hostID, Content: "部署目录在 /opt/app", Source: "test", Importance: 0.6, Veracity: "stated",
-		CreatedAt: 10, UpdatedAt: 10,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := st.GetMemory(ctx, id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Content != "部署目录在 /opt/app" || got.HostID != hostID {
-		t.Fatalf("读取记忆异常: %#v", got)
-	}
-	found, err := st.FindMemoryByContent(ctx, hostID, got.Content)
-	if err != nil || found.ID != id {
-		t.Fatalf("按内容查找失败: memory=%#v err=%v", found, err)
-	}
-	matches, err := st.SearchMemoriesFTS(ctx, hostID, false, `"部署目录"`, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(matches) != 1 || matches[0].ID != id {
-		t.Fatalf("中文 FTS 未命中: %#v", matches)
-	}
-	got.Content = "服务目录在 /srv/app"
-	got.Importance = 0.9
-	got.UpdatedAt = 20
-	got.Embedding = []byte{1, 2, 3, 4}
-	got.EmbeddingModel = sql.NullString{String: "test-model", Valid: true}
-	if err = st.UpdateMemory(ctx, got); err != nil {
-		t.Fatal(err)
-	}
-	listed, err := st.ListMemories(ctx, hostID, 10, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(listed) != 1 || listed[0].Content != got.Content || listed[0].Importance != 0.9 {
-		t.Fatalf("更新或列表异常: %#v", listed)
-	}
-	vectors, err := st.ListMemoryVectors(ctx, hostID, false, "test-model")
-	if err != nil || len(vectors) != 1 || vectors[0].ID != id {
-		t.Fatalf("向量列表异常: vectors=%#v err=%v", vectors, err)
-	}
-	if err = st.TouchMemoryRecalls(ctx, []int64{id}, 30); err != nil {
-		t.Fatal(err)
-	}
-	got, err = st.GetMemory(ctx, id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.RecallCount != 1 || !got.LastRecalled.Valid || got.LastRecalled.Int64 != 30 {
-		t.Fatalf("召回计数异常: %#v", got)
-	}
-	if err = st.DeleteMemory(ctx, id); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = st.GetMemory(ctx, id); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("删除后仍能读取: %v", err)
 	}
 }
 

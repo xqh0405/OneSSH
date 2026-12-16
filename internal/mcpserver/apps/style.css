@@ -388,7 +388,7 @@ body {
 }
 .group-body { display: grid; gap: 8px; min-width: 0; }
 /* 分组之后比分组内部多留一档空白：靠间距给分组收口，
-   否则紧跟其后的兄弟节点（memory_update 的外层 kv）会被读成分组的最后几行。 */
+   否则紧跟其后的兄弟节点（分组外的 kv）会被读成分组的最后几行。 */
 .stack > .group:not(:last-child) { margin-bottom: 4px; }
 
 /* ===== 12. 按钮 ===== */

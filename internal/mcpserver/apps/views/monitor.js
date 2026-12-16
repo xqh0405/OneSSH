@@ -42,9 +42,8 @@
   }
 
   /* level 同时是所有进度条的 kind。ui.bar 不给 kind 时「健康」会落到默认的 --accent 青绿，
-     而同一屏里 memory_stats 的健康条是 --ok 绿、--info 蓝，三种「没问题」的颜色摆在一起，
-     用户没法判断它们是不是三档严重度。这里一律显式给 ok，让绿色是唯一的「健康」，
-     --accent 不再出现在进度条里。 */
+     而别的卡片里健康条是 --ok 绿，两种「没问题」的颜色摆在一起，用户没法判断它们是不是
+     三档严重度。这里一律显式给 ok，让绿色是唯一的「健康」，--accent 不再出现在进度条里。 */
   function level(p) {
     if (p === null) return null;
     if (p >= DANGER_AT) return "danger";

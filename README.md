@@ -40,7 +40,7 @@
 - **随时可撤销。** 令牌是网关侧的一行记录，删掉即失效，不需要登录每台机器轮换 `authorized_keys`。
 - **全程留痕。** 每次调用、每次权限拒绝都写审计；管理面的一举一动同样入库（改主机、签发或删除令牌、**读取私钥明文**、轮换主机密钥、OAuth 授权决策、登录成功与失败、文件下载、打开终端），审计里用 `source` 区分「人」与「Agent」；`exec`、`exec_many` 与 `job_start` 另有逐次命令记录，可查看真实退出码和 stdout / stderr。文件正文和编辑内容只记长度摘要。
 
-对 Agent 侧则是一个标准 MCP 服务：`exec`、`file_read`、`file_edit`、`grep`、`find`、`script_run`、`memory_remember`、`memory_recall` 等工具开箱即用；常用运维脚本存在网关脚本库里一次写、反复跑，运维事实按主机跨会话持久保存。
+对 Agent 侧则是一个标准 MCP 服务：`exec`、`file_read`、`file_edit`、`grep`、`find`、`script_run` 等工具开箱即用；常用运维脚本存在网关脚本库里，一次写、反复跑。
 
 ## 快速开始
 
@@ -141,14 +141,13 @@ flowchart LR
 | **凭据** | 私钥与密码经 AES-256-GCM 加密存储，仅在建立 SSH 连接时解密 |
 | **信任** | TOFU 主机指纹，指纹变更直接拒绝连接，重装后需在 WebUI 显式重置 |
 | **授权** | MCP OAuth 2.1 授权码流程：S256 PKCE、动态客户端注册、刷新令牌轮换、授权时选择主机范围 |
-| **执行** | 持久 cwd/env 的命令会话、超时控制、并发批量执行、大输出转 artifact；默认拦截删除文件与停机类命令（`ONESSH_DESTRUCTIVE_COMMANDS=allow` 可关） |
+| **执行** | 持久 cwd/env 的命令会话、超时控制、并发批量执行、大输出转 artifact；默认拦截删除文件与停机类命令；被拦时自动生成待审批单，管理员在控制台批准后为令牌+主机+动词签发放行条（批准可选 15/30/45/60 分钟，之后可续 15 分钟至最长 1 小时），也可事前手动签发，另可用 `ONESSH_DESTRUCTIVE_COMMANDS=allow` 全局关闭 |
 | **任务** | 后台任务的启动、状态、日志与终止，远端不留常驻组件 |
 | **文件** | SFTP 读取、原子写入、`expected_sha256` 乐观锁编辑、目录浏览、跨主机传输 |
 | **搜索** | `grep` / `find` 优先调用远端 ripgrep / fd，缺失时使用临时静态 helper 或纯 SFTP 自动降级 |
 | **多媒体** | PNG、JPEG、GIF 首帧、WebP 的查看与缩放 |
 | **监控** | Linux CPU、内存、负载、磁盘指标采集，保留 7 天 |
-| **记忆** | 每台主机独立 bank + 全局 bank；FTS5、重要度与时近度混合召回，可选 OpenAI 兼容语义向量 |
-| **控制台** | React 管理界面、记忆筛选与删除、SSE 实时活动流、Ghostty Web 浏览器终端 |
+| **控制台** | React 管理界面、脚本库维护、SSE 实时活动流、Ghostty Web 浏览器终端 |
 | **审计** | 结构化审计记录，保留调用令牌名称与 ID，并按来源区分 MCP 调用 / 管理员会话 / 令牌上传；管理面写操作与敏感读操作全量入库；按保留期自动清理，支持 CSV / JSON 导出（单次上限 10 万行，超出时用 `before` 游标分批导出）；文件正文与编辑内容只留长度摘要 |
 
 ## MCP 接入
@@ -161,7 +160,7 @@ http://localhost:8866/mcp
 
 端点采用无状态 Streamable HTTP：每个请求独立鉴权，响应可按协议使用请求级 SSE；不依赖 `MCP-Session-Id`。
 
-`initialize` 响应会提供服务器级 `instructions`，提示 Agent 在主机任务前按需召回、在确认长期有效事实后写入、禁止保存秘密、校验记忆时效，并在事实变化时更新或删除旧记录。是否自动注入模型上下文取决于 MCP 客户端实现。
+`initialize` 响应会提供服务器级 `instructions`，写明工具选型、长任务与截断输出的处置、破坏性操作前的确认要求，以及「不得保存密码与私钥」的安全红线。是否自动注入模型上下文取决于 MCP 客户端实现。
 
 ### 两种凭据
 
@@ -243,7 +242,7 @@ OneSSH 为**每一个工具**各提供一张 [MCP Apps](https://modelcontextprot
 - 对应资源以 `text/html;profile=mcp-app` 返回一份**完全自包含**的 HTML：样式与脚本全部内联，`_meta.ui.csp` 声明不访问任何外部域，宿主据此把 iframe 的 CSP 收到最紧。卡片不申请专用沙箱源（不发布 `ui.domain`）：正文自包含、不读写任何存储，没有需要稳定独立来源的理由。
 - 卡片通过 `postMessage` 上的 JSON-RPC 与宿主通信：`ui/initialize` 握手、`ui/notifications/tool-result` 接收结果、`ui/notifications/size-changed` 自适应高度，并跟随宿主下发的主题与设计令牌自动切换深浅色。
 
-卡片内的交互**只做只读导航**：翻页、进入子目录、预览文件、刷新任务与指标、复制、全屏。执行命令、写文件、删除主机、修改记忆等有副作用的工具在 `_meta.ui.visibility` 中不带 `app`，卡片自身也有白名单拦截，不会从界面上被触发。
+卡片内的交互**只做只读导航**：翻页、进入子目录、预览文件、刷新任务与指标、复制、全屏。执行命令、写文件、删除主机、改写脚本等有副作用的工具在 `_meta.ui.visibility` 中不带 `app`，卡片自身也有白名单拦截，不会从界面上被触发。
 
 设置 `ONESSH_MCP_APPS=off` 可以完全关闭卡片：工具的 `_meta` 与全部 `ui://` 资源都不再发布，工具本身不受影响。被 `ONESSH_DISABLED_TOOLS` 关掉的工具组同样不再发布对应卡片——卡片按工具名发布，留着只会指向一个调用不到的工具。
 
@@ -261,7 +260,6 @@ OneSSH 为**每一个工具**各提供一张 [MCP Apps](https://modelcontextprot
 | 搜索 | `search` | `grep` · `find` |
 | 监控 | `monitor` | `host_status` |
 | 多媒体 | `image` | `image_view` |
-| 记忆 | `memory` | `memory_remember` · `memory_recall` · `memory_list` · `memory_update` · `memory_forget` · `memory_stats` · `memory_sleep` |
 | 脚本库 | `scripts` | `script_save` · `script_list` · `script_get` · `script_delete` · `script_run` |
 
 常用编码工具是完整对齐的：`file_read`、`file_write`、`file_edit`、`exec`、`grep`、`find`、`file_list` 分别对应 read、write、edit、bash、grep、find、ls。
@@ -272,9 +270,9 @@ OneSSH 为**每一个工具**各提供一张 [MCP Apps](https://modelcontextprot
 - **`file_write` 支持 `append`**：长脚本可分多次追加写完而不截断已有内容；追加路径没有「临时文件 + rename」的原子性，中断会留下半截，需要回滚时先 `file_read` 备份。
 - **`file_edit` 保留原文件权限**：改写 `0755` 的运维脚本不会丢掉执行位，改写 `0600` 的私钥不会放宽到 `0644`。需要改权限请显式用 `file_write` 的 `mode`。
 
-脚本库是网关侧持久资产：`script_save` 按名字保存（同名覆盖并保留 id），`script_run` 通过 stdin 把正文交给解释器执行，`params` 以 `ONESSH_PARAM_<key>` 环境变量传入（**不做文本替换**），解释器按 shebang 推断、没有 shebang 用 bash。脚本正文在审计里只记长度、在库中明文存储，因此不要写不可轮换的密码；`params` 的值在审计里会打码（只留键名）。参数值不进入脚本文本，因此不存在引号、`$`、反引号被 shell 二次解释的问题；脚本里用 `$ONESSH_PARAM_<key>` 读取，必需参数建议写成 `${ONESSH_PARAM_x:?缺少参数 x}`。脚本库按实例共享（与记忆的全局 bank 一致）：**所有有效令牌都能读，但只有创建它的令牌能覆盖或删除**，管理员在控制台维护的脚本对 MCP 侧只读——否则任一令牌都能改写管理员常用脚本，等另一个令牌在核心主机上 `script_run` 时执行它的代码。`script_run` 仍然需要目标主机的授权。WebUI 的「脚本」页可以直接新建、编辑、删除。`script_run` 与 `exec` 一样生成 `run_id` 并写入命令记录，记录里带脚本名以便追溯。
+脚本库是网关侧持久资产：`script_save` 按名字保存（同名覆盖并保留 id），`script_run` 通过 stdin 把正文交给解释器执行，`params` 以 `ONESSH_PARAM_<key>` 环境变量传入（**不做文本替换**），解释器按 shebang 推断、没有 shebang 用 bash。脚本正文在审计里只记长度、在库中明文存储，因此不要写不可轮换的密码；`params` 的值在审计里会打码（只留键名）。参数值不进入脚本文本，因此不存在引号、`$`、反引号被 shell 二次解释的问题；脚本里用 `$ONESSH_PARAM_<key>` 读取，必需参数建议写成 `${ONESSH_PARAM_x:?缺少参数 x}`。脚本库是实例级共享资产：**所有有效令牌都能读，但只有创建它的令牌能覆盖或删除**，管理员在控制台维护的脚本对 MCP 侧只读——否则任一令牌都能改写管理员常用脚本，等另一个令牌在核心主机上 `script_run` 时执行它的代码。`script_run` 仍然需要目标主机的授权。WebUI 的「脚本」页可以直接新建、编辑、删除。`script_run` 与 `exec` 一样生成 `run_id` 并写入命令记录，记录里带脚本名以便追溯。
 
-Agent 自带记忆系统时，用 `ONESSH_DISABLED_TOOLS=memory` 让网关只做 SSH 运维；关闭仅影响 MCP 暴露面，WebUI 的记忆页与 `/api/v1/memories` 仍可查看与清理既有记忆。多 Agent 共用同一实例时，可在令牌创建/更新或 OAuth 同意页按相同工具组再收紧：对该 Bearer 隐藏 `tools/list`、拒绝 `tools/call` 并记审计，无需重启进程；有效禁用为进程级与令牌级的并集。
+多 Agent 共用同一实例时，可在令牌创建/更新或 OAuth 同意页按相同工具组再收紧：对该 Bearer 隐藏 `tools/list`、拒绝 `tools/call` 并记审计，无需重启进程；有效禁用为进程级与令牌级的并集。旧版本里表示记忆工具的 `memory` 分组已经下线，`ONESSH_DISABLED_TOOLS` 或既有令牌里残留该值时会被忽略，不会导致启动失败。
 
 `GET /api/v1/tool-groups` 返回可选工具组。`PUT /api/v1/tokens/{id}` **全量替换**令牌的名称与权限，不是部分更新：请求应提交 `name`、`all_hosts`、`manage_hosts`、`host_ids` 和 `disabled_tools`；未提供的布尔字段按 `false`、列表按空列表处理。`all_hosts=true` 时忽略 `host_ids`。编辑当前 OAuth 访问令牌也会同步其尚未使用、未撤销的刷新令牌，使后续刷新继承更新后的权限。
 
@@ -283,14 +281,10 @@ Agent 自带记忆系统时，用 `ONESSH_DISABLED_TOOLS=memory` 让网关只做
 `file_edit` 支持 `expected_sha256` 乐观锁，冲突时应重新读取；写回时保留文件原有权限。大输出会返回 `artifact_id`，再用 `output_read` 分段读取或正则过滤。
 主机配置支持可选的 `jump_host`（REST/MCP 输入使用跳板主机名，列表输出仍以稳定 ID 关联）。连接会复用连接池中的跳板并通过 SSH TCP 隧道到达目标，对命令、文件、任务、终端和监控工具透明；最多串联 5 级且禁止成环。被其他主机依赖的跳板不能直接删除，需先把依赖者改回直连或切换到其他跳板。
 `hosts_list` 会返回每台授权主机的 `tags`（无标签时为 `[]`），普通执行令牌无需 `manage_hosts` 即可据此按环境或用途筛选目标；标签本身的增删改仍归主机管理工具。
-主机可在 WebUI 主机列表的「⋯」菜单中归档（REST：`POST /api/v1/hosts/{id}/archive`、`/unarchive`）。归档保留配置、凭据、令牌授权、记忆与历史记录，但会断开连接池中的连接、停止监控轮询、停止刷新其后台任务，并对所有令牌隐藏：`hosts_list` 不再返回它，按主机或 `job_id` 调用的 MCP 工具返回 `host archived`；`hosts_manage_list` 以 `archived` 字段标出。仍被未归档主机用作跳板的主机不能归档，跳板处于归档状态时其依赖者也不能取消归档。取消归档后一切恢复，运行中任务的 7 天失联判定从取消归档时刻重新起算。
+主机可在 WebUI 主机列表的「⋯」菜单中归档（REST：`POST /api/v1/hosts/{id}/archive`、`/unarchive`）。归档保留配置、凭据、令牌授权与历史记录，但会断开连接池中的连接、停止监控轮询、停止刷新其后台任务，并对所有令牌隐藏：`hosts_list` 不再返回它，按主机或 `job_id` 调用的 MCP 工具返回 `host archived`；`hosts_manage_list` 以 `archived` 字段标出。仍被未归档主机用作跳板的主机不能归档，跳板处于归档状态时其依赖者也不能取消归档。取消归档后一切恢复，运行中任务的 7 天失联判定从取消归档时刻重新起算。
 
 WebUI 的「活动」页会为每次 `exec`、`job_start`，以及 `exec_many` 中的每台目标主机生成独立 `run_id`。点击对应审计记录即可从右侧查看真实退出码和输出。记录先进入 `running`，再按真实退出码落为成功、失败、超时、取消或失联；同步命令的 stdout / stderr 分开保存并支持分段读取，后台任务页可增量查看合并日志。网关异常重启时，无法确认结果的同步命令会明确标为失联，远端仍可能继续运行的后台任务则由后续状态刷新收敛。
 
-
-记忆按 `host_id` 绑定到主机 bank；主机改名不会丢失，删除主机时对应记忆一并清理。不带 `host` 写入或召回全局 bank；指定主机召回时会同时合并该主机与全局记忆。`memory_sleep` 不调用 LLM，只执行确定性去重、长期未使用记忆衰减和低分旧记忆清理。正文参数在审计中只记录长度。
-
-默认召回使用 trigram FTS5、重要度和 72 小时时近度衰减。配置 OpenAI 兼容 embedding 后自动加入余弦相似度；embedding 写入或查询失败会记录服务端日志并退化到纯 FTS，不中断 Agent 调用。
 
 <details>
 <summary><b>搜索的原生路径、临时 helper 与 SFTP 降级</b></summary>
@@ -342,7 +336,7 @@ WebUI 的文件页用的是同一条接口，只是它把 `path` 放在表单字
 
 工具选得对不对，取决于服务器把话说清楚了没有。OneSSH 在三处提供说明，都会随 `initialize` 和 `tools/list` 一次性交给客户端：
 
-- **服务器 instructions**：网关整体工作协议——`hosts_list` 是所有 `host` 参数的唯一来源、`manage_hosts` 是独立权限、优先用专用工具而不是拿 `exec` 拼命令、长任务走 `job_start`、截断输出走 `output_read`、破坏性操作前先确认现状，以及记忆的读写与安全红线。说明按工具组拼装：`ONESSH_DISABLED_TOOLS` 关掉的组，其段落一并消失，避免提示词指向不存在的工具。
+- **服务器 instructions**：网关整体工作协议——`hosts_list` 是所有 `host` 参数的唯一来源、`manage_hosts` 是独立权限、优先用专用工具而不是拿 `exec` 拼命令、长任务走 `job_start`、截断输出走 `output_read`、破坏性操作前先确认现状，以及不得保存凭据的安全红线。说明按工具组拼装：`ONESSH_DISABLED_TOOLS` 关掉的组，其段落一并消失，避免提示词指向不存在的工具。
 - **工具 `description` 与 `title`**：每个工具写清适用场景、与相邻工具的取舍、默认值和硬上限、失败时该怎么办。
 - **参数 `description` 与 `annotations`**：每个入参都有说明，每个工具都标注 `readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`，客户端据此决定是否需要用户确认。
 
@@ -351,8 +345,6 @@ WebUI 的文件页用的是同一条接口，只是它把 `path` 放在表单字
 ### 权限模型
 
 令牌的 `all_hosts` / `host_ids` 只约束命令、文件、任务这类**远程执行**工具能访问哪些主机。
-
-记忆工具沿用同一主机授权：令牌可读写其 `host_ids` 范围内的主机 bank，不能通过记忆 ID 越权更新或删除其他主机记忆。全局 bank 对所有有效令牌开放读写；`memory_stats` 只返回当前令牌可见的 bank。
 
 `manage_hosts` 是一项独立的全局配置管理权限，默认关闭。开启后可以维护全部 SSH 目标（建、改、删、重置指纹、轮换密钥），但**既不扩大执行范围，也不会把新建的目标自动加进该令牌的授权列表**；`host_test` 会在目标机上执行 `uptime`，属于使用而非配置，因此同样要求主机在令牌执行范围内。主机密码经管理工具只写不读；所有管理调用和权限拒绝都会写入审计，密码参数固定脱敏。
 
@@ -371,11 +363,8 @@ WebUI 的文件页用的是同一条接口，只是它把 `path` 放在表单字
 | `ONESSH_MCP_APPS` | | `on` | `on` 为全部工具发布 MCP Apps 交互卡片资源与 `_meta.ui`；`off` 完全关闭卡片 |
 | `ONESSH_SEARCH_HELPER` | | `auto` | `auto` 在 Linux amd64/arm64 上启用临时搜索 helper；`off` 强制使用原生工具或纯 SFTP |
 | `ONESSH_AUDIT_RETENTION_DAYS` | | `180` | 审计保留天数，`0` 表示永久保留。审计表只增不减，不清理等于把磁盘当无限资源；每小时清理一次 |
-| `ONESSH_DESTRUCTIVE_COMMANDS` | | `block` | `block` 拦截删除文件、毁磁盘与停机重启类的命令（`rm` / `dd` / `mkfs` / `shutdown` 等），`allow` 关闭拦截。这是**误操作护栏**，不是安全边界：base64、变量拼接、写进文件再执行都能绕过；它挡的是「模型顺手 rm -rf 了生产目录」这类事故 |
+| `ONESSH_DESTRUCTIVE_COMMANDS` | | `block` | `block` 拦截删除文件、毁磁盘与停机重启类的命令（`rm` / `dd` / `mkfs` / `shutdown` 等），`allow` 关闭拦截。临时放行请用控制台「临时放行」页：被拦的命令会自动生成待审批单（同令牌+主机+同一组动词复用，1 小时未处理自动过期），批准时选择 15/30/45/60 分钟并签发绑定令牌 + 主机 + 动词的放行条，之后可逐次延长至自首次放行起最长 1 小时，到期自动失效，撤销立即生效；批准不会自动重跑原命令，Agent 需重新发起。这是**误操作护栏**，不是安全边界：base64、变量拼接、写进文件再执行都能绕过；它挡的是「模型顺手 rm -rf 了生产目录」这类事故 |
 | `ONESSH_DISABLED_TOOLS` | | — | 逗号分隔的工具组名（见工具清单），列出的组不注册为 MCP 工具，服务器 `instructions` 里的对应说明同时移除；未知组名启动即报错 |
-| `ONESSH_EMBEDDING_API_URL` | | — | OpenAI 兼容 API 根地址，如 `https://api.example.com/v1`；需同时设置模型才启用 |
-| `ONESSH_EMBEDDING_API_KEY` | | — | embedding 服务 Bearer 密钥；服务不需要鉴权时可留空 |
-| `ONESSH_EMBEDDING_MODEL` | | — | embedding 模型名；换模型后旧向量自然不参与召回 |
 
 生成主密钥：
 
@@ -423,7 +412,7 @@ npx playwright install --with-deps --only-shell chromium
 npm test
 ```
 
-卡片预览画廊（不依赖 Go 与宿主，直接在浏览器里逐张验收 32 张卡片的浅色、深色、错误态与窄屏表现）：
+卡片预览画廊（不依赖 Go 与宿主，直接在浏览器里逐张验收 25 张卡片的浅色、深色、错误态与窄屏表现）：
 
 ```sh
 python3 -m http.server 8877 --directory internal/mcpserver/apps
@@ -436,9 +425,9 @@ python3 -m http.server 8877 --directory internal/mcpserver/apps
 node --test internal/mcpserver/apps/runtime.test.mjs
 ```
 
-它在 Node 里把 `runtime.js` 真的执行起来，覆盖 `ui/*` 握手与通知的报文形状、只读回调白名单（破坏性工具一律不能由卡片发起）、以及 32 张卡片对真实样例数据在成功态与错误态下的渲染。
+它在 Node 里把 `runtime.js` 真的执行起来，覆盖 `ui/*` 握手与通知的报文形状、只读回调白名单（破坏性工具一律不能由卡片发起）、以及 25 张卡片对真实样例数据在成功态与错误态下的渲染。
 
-画廊会用与 Go 侧完全相同的方式拼装卡片 HTML，并扮演宿主完成 `ui/initialize` 握手、推送 `preview/fixtures/<工具>.json` 里的样例结果、应答卡片发起的只读回调。三个页面各有分工：`preview/index.html` 逐张挑选并切换浅色、深色、错误态与窄屏；`preview/one.html` 用查询参数直接定位一张卡片，便于截图；`preview/sheet.html` 把 32 张一次性铺开做总览。
+画廊会用与 Go 侧完全相同的方式拼装卡片 HTML，并扮演宿主完成 `ui/initialize` 握手、推送 `preview/fixtures/<工具>.json` 里的样例结果、应答卡片发起的只读回调。三个页面各有分工：`preview/index.html` 逐张挑选并切换浅色、深色、错误态与窄屏；`preview/one.html` 用查询参数直接定位一张卡片，便于截图；`preview/sheet.html` 把 25 张一次性铺开做总览。
 
 样例数据里的时间戳按「相对现在」生成，放久了「3 小时前」会退化成绝对日期，重跑一次即可贴回当下：
 
@@ -462,7 +451,7 @@ ONESSH_URL=http://localhost:8866/mcp \
   go test -count=1 -tags e2e -run TestEndToEnd -v ./e2e
 ```
 
-覆盖范围：持久 cwd、大输出 artifact、后台任务、结构化文件编辑、跨主机传输、原生搜索、临时 helper 搜索、noexec 时的纯 SFTP 回退与清理、图片、记忆写入/召回/删除与 bank 鉴权、主机授权、现场监控、审计脱敏和 WebSocket 终端。
+覆盖范围：持久 cwd、大输出 artifact、后台任务、结构化文件编辑、跨主机传输、原生搜索、临时 helper 搜索、noexec 时的纯 SFTP 回退与清理、图片、主机授权、现场监控、审计脱敏和 WebSocket 终端。
 
 </details>
 
@@ -513,7 +502,7 @@ docker pull lynricsy/onessh:latest
 
 **存储布局**
 
-- `/data/onessh.db` — 容器内的主机、加密凭据、令牌哈希、记忆、任务、审计与指标数据库；原生部署使用 `ONESSH_DATA_DIR/onessh.db`。记忆正文和可选 embedding 向量同库存储。
+- `/data/onessh.db` — 容器内的主机、加密凭据、令牌哈希、脚本、任务、审计与指标数据库；原生部署使用 `ONESSH_DATA_DIR/onessh.db`。
 - `/data/artifacts/` — 容器内被截断的命令输出；原生部署使用 `ONESSH_DATA_DIR/artifacts/`。启动时以及每小时清理超过 7 天的文件，指标数据同样保留 7 天。该清理独立于监控轮询，`ONESSH_POLL_INTERVAL=0` 也照常执行。
 - `/data/command-runs/` — `exec` / `exec_many` 的完整 stdout 与 stderr，文件权限为 `0600`，保留 7 天；到期后数据库仍保留命令、状态、退出码和耗时，但清除输出预览并标记为已过期。命令输出可能包含敏感数据，应像数据库与主密钥一样保护整个数据目录。
 - 容器内 `/data` 与库文件权限为 `0700` / `0600`，进程以非 root 的 `onessh`（uid 10001）运行：入口脚本先把手上的数据目录交接给该用户，再 `exec su-exec` 降权。升级上来的旧数据卷属主是 root，由同一条 `chown` 一并修正。

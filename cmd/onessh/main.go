@@ -15,7 +15,6 @@ import (
 	"onessh/internal/hostmanager"
 	"onessh/internal/keyrotate"
 	"onessh/internal/mcpserver"
-	"onessh/internal/memoryx"
 	"onessh/internal/oauthserver"
 	"onessh/internal/sshpool"
 	"onessh/internal/store"
@@ -38,11 +37,6 @@ func main() {
 		log.Fatal(err)
 	}
 	defer st.Close()
-	memEngine := memoryx.New(st, memoryx.EmbeddingConfig{
-		APIURL: cfg.EmbeddingAPIURL,
-		APIKey: cfg.EmbeddingAPIKey,
-		Model:  cfg.EmbeddingModel,
-	})
 	box, err := cryptox.New(cfg.MasterKey)
 	if err != nil {
 		log.Fatal(err)
@@ -56,7 +50,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	mcpService := mcpserver.New(st, pool, bus, hosts, memEngine, mcpserver.Options{
+	mcpService := mcpserver.New(st, pool, bus, hosts, mcpserver.Options{
 		DataDir:          cfg.DataDir,
 		PublicURL:        oauthService.PublicURL,
 		PollInterval:     cfg.PollInterval,
@@ -79,7 +73,7 @@ func main() {
 		log.Printf("已清理 %d 个过期管理会话", removed)
 	}
 	rotator := keyrotate.New(st, box, pool, mcpService.Files, mcpService.Exec)
-	adminAPI := webapi.NewAPI(st, box, pool, hosts, mcpService.Exec, mcpService.Files, mcpService.Jobs, mcpService.Monitor, memEngine, bus, rotator)
+	adminAPI := webapi.NewAPI(st, box, pool, hosts, mcpService.Exec, mcpService.Files, mcpService.Jobs, mcpService.Monitor, bus, rotator)
 	adminAPI.AdminAuth = adminAuth
 
 	mux := http.NewServeMux()

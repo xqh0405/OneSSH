@@ -20,7 +20,6 @@ import (
 	"onessh/internal/execx"
 	"onessh/internal/files"
 	"onessh/internal/hostmanager"
-	"onessh/internal/memoryx"
 	"onessh/internal/sshpool"
 	"onessh/internal/store"
 )
@@ -48,7 +47,7 @@ func TestTicketUploadConsumesTicketAndLocksPath(t *testing.T) {
 	execRunner := execx.New(t.TempDir(), execx.CommandPolicy{})
 	manager := files.New(pool, execRunner)
 	t.Cleanup(manager.Clients.Close)
-	api := NewAPI(st, box, pool, hosts, execRunner, manager, nil, nil, memoryx.New(st, memoryx.EmbeddingConfig{}), nil, nil)
+	api := NewAPI(st, box, pool, hosts, execRunner, manager, nil, nil, nil, nil)
 	// 和 main.go 一样：票据端点在 /api/v1 之外单独挂载，不经过 AdminAuth。
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /upload/{ticket}", api.TicketUpload)

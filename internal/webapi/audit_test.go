@@ -98,9 +98,9 @@ func TestAuditMutationsRecordsSensitiveReads(t *testing.T) {
 	handler := newAuditedMux(st, func(mux *http.ServeMux) {
 		mux.HandleFunc("GET /ws/terminal", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusSwitchingProtocols) })
 		mux.HandleFunc("GET /sftp/{hostID}/download", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
-		mux.HandleFunc("GET /memories", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+		mux.HandleFunc("GET /scripts", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	})
-	for _, path := range []string{"/ws/terminal", "/sftp/3/download", "/memories"} {
+	for _, path := range []string{"/ws/terminal", "/sftp/3/download", "/scripts"} {
 		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
 	}

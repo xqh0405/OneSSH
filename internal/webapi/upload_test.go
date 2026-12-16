@@ -12,7 +12,6 @@ import (
 
 	"onessh/internal/cryptox"
 	"onessh/internal/hostmanager"
-	"onessh/internal/memoryx"
 	"onessh/internal/sshpool"
 	"onessh/internal/store"
 )
@@ -39,7 +38,7 @@ func newUploadTestServer(t *testing.T) (*store.Store, int64, int64, http.Handler
 	if err != nil {
 		t.Fatal(err)
 	}
-	api := NewAPI(st, box, pool, hosts, nil, nil, nil, nil, memoryx.New(st, memoryx.EmbeddingConfig{}), nil, nil)
+	api := NewAPI(st, box, pool, hosts, nil, nil, nil, nil, nil, nil)
 	auth := NewAdminAuth("pw", bytes.Repeat([]byte{1}, 32), st, nil)
 	return st, webHost.ID, dbHost.ID, auth.Require(api.Handler())
 }

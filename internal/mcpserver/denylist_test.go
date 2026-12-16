@@ -16,7 +16,7 @@ import (
 	"onessh/internal/toolgroups"
 )
 
-func TestTokenDenylistHidesMemoryAndExecFromListAndCall(t *testing.T) {
+func TestTokenDenylistHidesScriptsAndExecFromListAndCall(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
@@ -24,7 +24,7 @@ func TestTokenDenylistHidesMemoryAndExecFromListAndCall(t *testing.T) {
 	st := server.Store
 	token, err := st.CreateToken(ctx, store.TokenCreate{
 		Name: "restricted-agent", Hash: store.TokenHash("secret-deny"), AllHosts: true,
-		DisabledTools: []string{"memory", "exec"},
+		DisabledTools: []string{"scripts", "exec"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -47,13 +47,13 @@ func TestTokenDenylistHidesMemoryAndExecFromListAndCall(t *testing.T) {
 	t.Cleanup(func() { session.Close() })
 
 	for _, name := range listToolNames(t, ctx, session) {
-		if strings.HasPrefix(name, "memory_") || name == "exec" || name == "session_env" || name == "output_read" {
+		if strings.HasPrefix(name, "script_") || name == "exec" || name == "session_env" || name == "output_read" {
 			t.Fatalf("令牌 denylist 仍暴露工具: %s", name)
 		}
 	}
 	instructions := session.InitializeResult().Instructions
-	if strings.Contains(instructions, "memory_") || strings.Contains(instructions, "记忆库") {
-		t.Fatalf("提示词仍提到记忆: %s", instructions)
+	if strings.Contains(instructions, "script_") || strings.Contains(instructions, "脚本库") {
+		t.Fatalf("提示词仍提到脚本: %s", instructions)
 	}
 	if strings.Contains(instructions, "session_env") || strings.Contains(instructions, "output_read") {
 		t.Fatalf("提示词仍提到 exec 组工具: %s", instructions)
@@ -64,19 +64,19 @@ func TestTokenDenylistHidesMemoryAndExecFromListAndCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, resource := range resources.Resources {
-		if strings.Contains(resource.Name, "memory_") || strings.Contains(resource.URI, "/exec?") || strings.Contains(resource.URI, "/session_env") {
+		if strings.Contains(resource.Name, "script_") || strings.Contains(resource.URI, "/exec?") || strings.Contains(resource.URI, "/session_env") {
 			t.Fatalf("禁用工具的卡片仍发布: %s", resource.URI)
 		}
 	}
 
-	denied, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "memory_stats"})
+	denied, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "script_list"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if denied == nil || !denied.IsError {
 		t.Fatalf("禁用工具调用应返回 IsError，实际 %#v", denied)
 	}
-	if text := toolText(denied); !strings.Contains(text, "tool not authorized: memory_stats") {
+	if text := toolText(denied); !strings.Contains(text, "tool not authorized: script_list") {
 		t.Fatalf("拒绝文案 = %q", text)
 	}
 
@@ -84,7 +84,7 @@ func TestTokenDenylistHidesMemoryAndExecFromListAndCall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(audit) == 0 || audit[0].OK || audit[0].Tool != "memory_stats" {
+	if len(audit) == 0 || audit[0].OK || audit[0].Tool != "script_list" {
 		t.Fatalf("拒绝审计 = %#v", audit)
 	}
 	if !audit[0].TokenID.Valid || audit[0].TokenID.Int64 != token.ID {
@@ -202,7 +202,7 @@ func TestTokenDenylistCrossTokenIsolation(t *testing.T) {
 	}
 	if _, err := st.CreateToken(ctx, store.TokenCreate{
 		Name: "restricted", Hash: store.TokenHash("secret-restricted"), AllHosts: true,
-		DisabledTools: []string{"memory"},
+		DisabledTools: []string{"scripts"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -230,12 +230,12 @@ func TestTokenDenylistCrossTokenIsolation(t *testing.T) {
 	for _, name := range listToolNames(t, ctx, connect("secret-full")) {
 		fullNames[name] = true
 	}
-	if !fullNames["memory_stats"] {
-		t.Fatal("无 denylist 令牌应看到 memory_stats")
+	if !fullNames["script_list"] {
+		t.Fatal("无 denylist 令牌应看到 script_list")
 	}
 
 	for _, name := range listToolNames(t, ctx, connect("secret-restricted")) {
-		if strings.HasPrefix(name, "memory_") {
+		if strings.HasPrefix(name, "script_") {
 			t.Fatalf("受限令牌仍暴露 %s", name)
 		}
 	}
@@ -328,7 +328,7 @@ func TestTokenDenylistTrimsServerDiscoverInstructions(t *testing.T) {
 	st := server.Store
 	if _, err := st.CreateToken(ctx, store.TokenCreate{
 		Name: "discover-deny", Hash: store.TokenHash("secret-discover"), AllHosts: true,
-		DisabledTools: []string{"memory", "exec"},
+		DisabledTools: []string{"scripts", "exec"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -385,8 +385,8 @@ func TestTokenDenylistTrimsServerDiscoverInstructions(t *testing.T) {
 		t.Fatalf("discover missing result: %s", raw)
 	}
 	instructions := rpc.Result.Instructions
-	if strings.Contains(instructions, "memory_") || strings.Contains(instructions, "记忆库") {
-		t.Fatalf("discover 提示词仍提到记忆: %s", instructions)
+	if strings.Contains(instructions, "script_") || strings.Contains(instructions, "脚本库") {
+		t.Fatalf("discover 提示词仍提到脚本: %s", instructions)
 	}
 	if strings.Contains(instructions, "session_env") || strings.Contains(instructions, "output_read") {
 		t.Fatalf("discover 提示词仍提到 exec 组工具: %s", instructions)
@@ -404,7 +404,7 @@ func TestTokenDenylistPublishesDeniedToolCallEvent(t *testing.T) {
 	st := server.Store
 	if _, err := st.CreateToken(ctx, store.TokenCreate{
 		Name: "event-deny", Hash: store.TokenHash("secret-event"), AllHosts: true,
-		DisabledTools: []string{"memory"},
+		DisabledTools: []string{"scripts"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -427,7 +427,7 @@ func TestTokenDenylistPublishesDeniedToolCallEvent(t *testing.T) {
 	}
 	t.Cleanup(func() { session.Close() })
 
-	denied, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "memory_stats"})
+	denied, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "script_list"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -443,7 +443,7 @@ func TestTokenDenylistPublishesDeniedToolCallEvent(t *testing.T) {
 				continue
 			}
 			data, _ := event.Data.(map[string]any)
-			if data["tool"] != "memory_stats" {
+			if data["tool"] != "script_list" {
 				continue
 			}
 			if data["ok"] != false {

@@ -30,7 +30,6 @@ import (
 	"onessh/internal/jobs"
 	"onessh/internal/keygen"
 	"onessh/internal/keyrotate"
-	"onessh/internal/memoryx"
 	"onessh/internal/monitor"
 	"onessh/internal/sshpool"
 	"onessh/internal/store"
@@ -46,7 +45,6 @@ type API struct {
 	Files   *files.Manager
 	Jobs    *jobs.Manager
 	Monitor *monitor.Manager
-	Memory  *memoryx.Engine
 	Events  *events.Bus
 	Rotator *keyrotate.Rotator
 	// AdminAuth 只用于注册登出：它必须和其余管理接口一样经过审计中间件，
@@ -54,8 +52,8 @@ type API struct {
 	AdminAuth *AdminAuth
 }
 
-func NewAPI(st *store.Store, box *cryptox.Box, pool *sshpool.Pool, hosts *hostmanager.Manager, exec *execx.Runner, files *files.Manager, jobs *jobs.Manager, mon *monitor.Manager, memory *memoryx.Engine, bus *events.Bus, rotator *keyrotate.Rotator) *API {
-	return &API{Store: st, Box: box, Pool: pool, Hosts: hosts, Exec: exec, Files: files, Jobs: jobs, Monitor: mon, Memory: memory, Events: bus, Rotator: rotator}
+func NewAPI(st *store.Store, box *cryptox.Box, pool *sshpool.Pool, hosts *hostmanager.Manager, exec *execx.Runner, files *files.Manager, jobs *jobs.Manager, mon *monitor.Manager, bus *events.Bus, rotator *keyrotate.Rotator) *API {
+	return &API{Store: st, Box: box, Pool: pool, Hosts: hosts, Exec: exec, Files: files, Jobs: jobs, Monitor: mon, Events: bus, Rotator: rotator}
 }
 func (a *API) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -78,6 +76,13 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("PUT /tokens/{id}", a.token)
 	mux.HandleFunc("DELETE /tokens/{id}", a.token)
 	mux.HandleFunc("GET /tool-groups", a.toolGroups)
+	mux.HandleFunc("GET /destructive-grants", a.destructiveGrants)
+	mux.HandleFunc("POST /destructive-grants", a.destructiveGrants)
+	mux.HandleFunc("POST /destructive-grants/{id}/extend", a.extendDestructiveGrant)
+	mux.HandleFunc("DELETE /destructive-grants/{id}", a.revokeDestructiveGrant)
+	mux.HandleFunc("GET /destructive-approvals", a.destructiveApprovals)
+	mux.HandleFunc("POST /destructive-approvals/{id}/approve", a.approveDestructiveApproval)
+	mux.HandleFunc("POST /destructive-approvals/{id}/reject", a.rejectDestructiveApproval)
 	mux.HandleFunc("GET /jobs", a.jobsList)
 	mux.HandleFunc("POST /jobs/{id}/kill", a.jobKill)
 	mux.HandleFunc("GET /jobs/{id}/logs", a.jobLogs)
@@ -89,9 +94,6 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /audit/export", a.auditExport)
 	mux.HandleFunc("GET /oauth-clients", a.oauthClients)
 	mux.HandleFunc("DELETE /oauth-clients/{clientID}", a.oauthClient)
-	mux.HandleFunc("GET /memories", a.memories)
-	mux.HandleFunc("GET /memories/stats", a.memoryStats)
-	mux.HandleFunc("DELETE /memories/{id}", a.memory)
 	mux.HandleFunc("GET /scripts", a.scripts)
 	mux.HandleFunc("POST /scripts", a.scripts)
 	mux.HandleFunc("GET /scripts/{id}", a.script)

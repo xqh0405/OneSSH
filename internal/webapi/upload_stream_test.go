@@ -26,7 +26,6 @@ import (
 	"onessh/internal/execx"
 	"onessh/internal/files"
 	"onessh/internal/hostmanager"
-	"onessh/internal/memoryx"
 	"onessh/internal/sshpool"
 	"onessh/internal/store"
 )
@@ -130,7 +129,7 @@ func TestSFTPUploadStreamsLargeFile(t *testing.T) {
 	execRunner := execx.New(t.TempDir(), execx.CommandPolicy{})
 	manager := files.New(pool, execRunner)
 	t.Cleanup(manager.Clients.Close)
-	api := NewAPI(st, box, pool, hosts, execRunner, manager, nil, nil, memoryx.New(st, memoryx.EmbeddingConfig{}), nil, nil)
+	api := NewAPI(st, box, pool, hosts, execRunner, manager, nil, nil, nil, nil)
 	auth := NewAdminAuth("pw", bytes.Repeat([]byte{1}, 32), st, nil)
 	server := httptest.NewServer(auth.Require(api.Handler()))
 	t.Cleanup(server.Close)

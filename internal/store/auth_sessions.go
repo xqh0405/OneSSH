@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"onessh/internal/toolgroups"
@@ -259,7 +260,7 @@ func (s *Store) DeleteToken(ctx context.Context, id int64) error {
 			return err
 		}
 	}
-	for _, q := range []string{`DELETE FROM token_hosts WHERE token_id=?`, `DELETE FROM tokens WHERE id=?`} {
+	for _, q := range []string{`DELETE FROM token_hosts WHERE token_id=?`, `DELETE FROM destructive_grants WHERE token_id=?`, `DELETE FROM destructive_approvals WHERE token_id=?`, `DELETE FROM tokens WHERE id=?`} {
 		if _, err = tx.ExecContext(ctx, q, id); err != nil {
 			return err
 		}
@@ -334,7 +335,17 @@ func decodeDisabledTools(raw string) ([]string, error) {
 	if names == nil {
 		return nil, errors.New("disabled_tools_json must be a JSON array")
 	}
-	return names, nil
+	// 已经下线的分组名在读出来时就丢掉：旧令牌的 disabled_tools 里可能还留着 "memory"，
+	// 控制台按当前可选组渲染，留着它只会显示一个既解释不了、也无法重新勾选的条目。
+	// 只丢弃确切的已下线名字，其他未知值仍原样返回，由 MCP 侧按解析失败 fail-closed 处理。
+	kept := make([]string, 0, len(names))
+	for _, name := range names {
+		if toolgroups.Removed[strings.ToLower(strings.TrimSpace(name))] {
+			continue
+		}
+		kept = append(kept, name)
+	}
+	return kept, nil
 }
 
 func mustJSON(v any) string {

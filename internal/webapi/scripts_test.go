@@ -11,7 +11,6 @@ import (
 
 	"onessh/internal/cryptox"
 	"onessh/internal/hostmanager"
-	"onessh/internal/memoryx"
 	"onessh/internal/sshpool"
 	"onessh/internal/store"
 )
@@ -28,7 +27,7 @@ func TestScriptAdminCRUD(t *testing.T) {
 	}
 	pool := sshpool.New(st, box)
 	defer pool.Close()
-	api := NewAPI(st, box, pool, hostmanager.New(st, box, pool), nil, nil, nil, nil, memoryx.New(st, memoryx.EmbeddingConfig{}), nil, nil).Handler()
+	api := NewAPI(st, box, pool, hostmanager.New(st, box, pool), nil, nil, nil, nil, nil, nil).Handler()
 	call := func(method, path, body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")

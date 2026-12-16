@@ -18,7 +18,6 @@ import (
 	"onessh/internal/cryptox"
 	"onessh/internal/execx"
 	"onessh/internal/hostmanager"
-	"onessh/internal/memoryx"
 	"onessh/internal/sshpool"
 	"onessh/internal/store"
 )
@@ -36,7 +35,7 @@ func TestAdminKeyHostTokenLifecycle(t *testing.T) {
 	pool := sshpool.New(st, box)
 	defer pool.Close()
 	hosts := hostmanager.New(st, box, pool)
-	api := NewAPI(st, box, pool, hosts, nil, nil, nil, nil, memoryx.New(st, memoryx.EmbeddingConfig{}), nil, nil).Handler()
+	api := NewAPI(st, box, pool, hosts, nil, nil, nil, nil, nil, nil).Handler()
 	call := func(method, path, body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
@@ -266,7 +265,7 @@ func TestTokensRejectUnknownDisabledToolGroups(t *testing.T) {
 	pool := sshpool.New(st, box)
 	defer pool.Close()
 	hosts := hostmanager.New(st, box, pool)
-	api := NewAPI(st, box, pool, hosts, nil, nil, nil, nil, memoryx.New(st, memoryx.EmbeddingConfig{}), nil, nil).Handler()
+	api := NewAPI(st, box, pool, hosts, nil, nil, nil, nil, nil, nil).Handler()
 	call := func(method, path, body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
@@ -280,7 +279,7 @@ func TestTokensRejectUnknownDisabledToolGroups(t *testing.T) {
 		t.Fatalf("POST /tokens 未知分组应 400，实际 %d %s", created.Code, created.Body.String())
 	}
 
-	ok := call(http.MethodPost, "/tokens", `{"name":"ok","all_hosts":true,"disabled_tools":["memory"]}`)
+	ok := call(http.MethodPost, "/tokens", `{"name":"ok","all_hosts":true,"disabled_tools":["scripts"]}`)
 	if ok.Code != http.StatusCreated {
 		t.Fatalf("POST /tokens 合法分组应 201，实际 %d %s", ok.Code, ok.Body.String())
 	}
@@ -309,7 +308,7 @@ func TestUpdateTokenRoundTripDisabledToolsAndHostIDs(t *testing.T) {
 	pool := sshpool.New(st, box)
 	defer pool.Close()
 	hosts := hostmanager.New(st, box, pool)
-	api := NewAPI(st, box, pool, hosts, nil, nil, nil, nil, memoryx.New(st, memoryx.EmbeddingConfig{}), nil, nil).Handler()
+	api := NewAPI(st, box, pool, hosts, nil, nil, nil, nil, nil, nil).Handler()
 	call := func(method, path, body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
@@ -338,7 +337,7 @@ func TestUpdateTokenRoundTripDisabledToolsAndHostIDs(t *testing.T) {
 	}
 	id := int64(createdOut["id"].(float64))
 
-	body := `{"name":"agent-edited","all_hosts":false,"manage_hosts":true,"host_ids":[` + strconv.FormatInt(hostID, 10) + `],"disabled_tools":["memory","files"]}`
+	body := `{"name":"agent-edited","all_hosts":false,"manage_hosts":true,"host_ids":[` + strconv.FormatInt(hostID, 10) + `],"disabled_tools":["files","scripts"]}`
 	updated := call(http.MethodPut, "/tokens/"+strconv.FormatInt(id, 10), body)
 	if updated.Code != http.StatusOK {
 		t.Fatalf("PUT /tokens/{id} 应 200，实际 %d %s", updated.Code, updated.Body.String())
@@ -351,7 +350,7 @@ func TestUpdateTokenRoundTripDisabledToolsAndHostIDs(t *testing.T) {
 		t.Fatalf("PUT 响应字段异常: %s", updated.Body.String())
 	}
 	disabled, ok := out["disabled_tools"].([]any)
-	if !ok || len(disabled) != 2 || disabled[0] != "files" || disabled[1] != "memory" {
+	if !ok || len(disabled) != 2 || disabled[0] != "files" || disabled[1] != "scripts" {
 		t.Fatalf("PUT 响应 disabled_tools = %#v", out["disabled_tools"])
 	}
 	hostIDs, ok := out["host_ids"].([]any)
@@ -375,7 +374,7 @@ func TestUpdateTokenRoundTripDisabledToolsAndHostIDs(t *testing.T) {
 		found = true
 		gotDisabled, _ := token["disabled_tools"].([]any)
 		gotHosts, _ := token["host_ids"].([]any)
-		if len(gotDisabled) != 2 || gotDisabled[0] != "files" || gotDisabled[1] != "memory" {
+		if len(gotDisabled) != 2 || gotDisabled[0] != "files" || gotDisabled[1] != "scripts" {
 			t.Fatalf("列表 disabled_tools = %#v", token["disabled_tools"])
 		}
 		if len(gotHosts) != 1 || int64(gotHosts[0].(float64)) != hostID {

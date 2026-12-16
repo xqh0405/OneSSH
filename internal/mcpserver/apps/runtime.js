@@ -29,7 +29,7 @@
   // 只读回调白名单。卡片里的任何交互都只能触发这些工具；写操作一律留给模型，
   // 避免用户点一下按钮就在远端机器上产生副作用。
   var CALLABLE = ["hosts_list", "hosts_manage_list", "file_list", "file_read", "output_read",
-    "job_list", "job_status", "job_logs", "host_status", "memory_list", "memory_stats", "memory_recall"];
+    "job_list", "job_status", "job_logs", "host_status"];
 
   var views = {};
   // 用无原型对象存待回调：宿主若发来 {id:"constructor"} 这类消息，
@@ -190,10 +190,10 @@
     if (diff < 3600000) return Math.floor(diff / 60000) + t(" 分钟前", "m ago");
     if (diff < 86400000) return Math.floor(diff / 3600000) + t(" 小时前", "h ago");
     if (diff < 30 * 86400000) return Math.floor(diff / 86400000) + t(" 天前", "d ago");
-    // 30 天以上曾直接回落到 time()，于是记忆列表同一列里会并排出现「9 天前」和
-    // 「2026-07-01 14:24:15」两种写法，还带着毫无意义的秒。记忆卡正是最容易出现
+    // 30 天以上曾直接回落到 time()，于是同一列里会并排出现「9 天前」和
+    // 「2026-07-01 14:24:15」两种写法，还带着毫无意义的秒。列表类卡片正是最容易出现
     // 「一两个月前」的地方，所以把相对时间一路铺到年；完整时间戳由调用方挂在
-    // title 属性上（见 memory.js）供悬停查看，这里不再需要绝对时间兜底。
+    // title 属性上（见对应视图脚本）供悬停查看，这里不再需要绝对时间兜底。
     // 月档钳到 11：364 天算出来是 12 个月，写成「12 个月前」不如「11 个月前」自然。
     if (diff < 365 * 86400000) {
       return Math.min(11, Math.floor(diff / (30 * 86400000))) + t(" 个月前", "mo ago");
@@ -1107,7 +1107,7 @@
   }
 
   function describeArgs(args) {
-    var keys = ["host", "path", "command", "pattern", "job_id", "artifact_id", "query", "bank"];
+    var keys = ["host", "path", "command", "pattern", "job_id", "artifact_id"];
     for (var i = 0; i < keys.length; i++) {
       var value = args ? args[keys[i]] : null;
       if (typeof value === "string" && value) return short(value, 40, 12);
@@ -1254,12 +1254,11 @@
       out.push(chip(args.hosts.length + t(" 台主机", " hosts")));
     }
     if (typeof args.dst_host === "string" && args.dst_host) out.push(chip(args.dst_host, { mono: true }));
-    // 带上字段名：光一个「deploy」「ci」看不出是会话还是 bank，正常态的视图都是带标签的
+    // 带上字段名：光一个「deploy」「ci」看不出是哪个会话，正常态的视图都是带标签的
     var labelled = [
       { key: "job_id", zh: "", en: "" },
       { key: "artifact_id", zh: "", en: "" },
-      { key: "session", zh: "会话 ", en: "session " },
-      { key: "bank", zh: "bank ", en: "bank " }
+      { key: "session", zh: "会话 ", en: "session " }
     ];
     for (var i = 0; i < labelled.length && out.length < 3; i++) {
       var value = args[labelled[i].key];
@@ -1275,13 +1274,13 @@
   }
 
   // 错误卡的标题：优先用这次调用真正在操作的对象，实在没有再退回卡片自己的中文名。
-  // pattern/query 必须排在 path/src_path 之前：grep、find 的成功卡标题就是 pattern，
+  // pattern 必须排在 path/src_path 之前：grep、find 的成功卡标题就是 pattern，
   // 让 path 抢先会使同一次调用在成功态叫「ssl_protocols」、失败态叫「/etc/nginx」，
   // 换了主语用户就对不上是哪次搜索。其余带 path 的工具（file_read/file_write/file_list…）
-  // 都没有 pattern/query 字段，这个顺序对它们没有任何影响。
+  // 都没有 pattern 字段，这个顺序对它们没有任何影响。
   function inputTitle() {
     var args = state.input && typeof state.input === "object" ? state.input : {};
-    var keys = ["command", "pattern", "query", "path", "src_path", "job_id", "artifact_id", "name"];
+    var keys = ["command", "pattern", "path", "src_path", "job_id", "artifact_id", "name"];
     for (var i = 0; i < keys.length; i++) {
       var value = args[keys[i]];
       if (typeof value === "string" && value.trim()) return value.trim();
@@ -1289,9 +1288,9 @@
     return "";
   }
 
-  // 纯数字 id（memory_update / memory_forget）单独走副标题，不参与上面的主标题竞争：
-  // 成功卡是「更新记忆 · #184」，失败卡若反过来写成「#184 · 更新记忆」，
-  // 在对话流里扫过去只剩一个裸号码，读不出出错的到底是更新还是删除。
+  // 只靠纯数字 id 定位对象的工具，把 id 单独放进副标题，不参与上面的主标题竞争：
+  // 成功卡是「更新 · #184」，失败卡若反过来写成「#184 · 更新」，
+  // 在对话流里扫过去只剩一个裸号码，读不出出错的到底是哪次操作。
   function inputId() {
     var args = state.input && typeof state.input === "object" ? state.input : {};
     if (typeof args.id !== "number" || !isFinite(args.id)) return "";
@@ -1340,8 +1339,6 @@
     job_start: "JOB", job_list: "JOBS", job_status: "JOB", job_logs: "LOGS", job_kill: "JOB",
     file_read: "READ", file_write: "WRITE", file_edit: "EDIT", file_list: "LIST", file_transfer: "COPY",
     grep: "GREP", find: "FIND",
-    memory_remember: "MEMORY", memory_recall: "RECALL", memory_list: "MEMORY", memory_update: "MEMORY",
-    memory_forget: "MEMORY", memory_stats: "MEMORY", memory_sleep: "MEMORY",
     host_status: "STATUS", image_view: "IMAGE"
   };
 
@@ -1363,7 +1360,7 @@
     return card({
       kicker: kickerFor(state.tool),
       title: subject || cardTitle(),
-      // 没有主语时标题让给卡片名，#id 退到副标题，与成功卡的「更新记忆 · #184」同序。
+      // 没有主语时标题让给卡片名，#id 退到副标题，与成功卡的「更新 · #184」同序。
       subtitle: subject ? cardTitle() : inputId(),
       // 标题已经写了这个值时不要在 chip 里再写一遍：output_read 出错时头部会出现两个一样的 artifact id
       chips: inputChips(subject),

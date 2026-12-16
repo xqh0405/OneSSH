@@ -24,11 +24,17 @@ const (
 	Search  Group = "search"
 	Monitor Group = "monitor"
 	Image   Group = "image"
-	Memory  Group = "memory"
-	// Scripts 是网关侧保存的运维脚本库；与 memory 一样属于 Agent 的持久资产，
-	// 但脚本会被真正执行，因此单独成组，可以只关脚本库而保留执行与文件工具。
+	// Scripts 是网关侧保存的运维脚本库，属于 Agent 的持久资产。
+	// 脚本会被真正执行，因此单独成组：可以只关脚本库而保留执行与文件工具。
 	Scripts Group = "scripts"
 )
+
+// Removed 列出已经从网关下线、但仍可能留在旧配置或旧令牌数据里的分组名。
+// 解析时静默忽略：这些名字本身是合法的历史取值，不是拼写错误，
+// 若按未知分组报错，升级后 ONESSH_DISABLED_TOOLS 或既有令牌会让服务直接起不来。
+var Removed = map[string]bool{
+	"memory": true, // 记忆工具已整体移除
+}
 
 // Definition 把分组与它暴露的工具绑在一起：错误提示、文档和 mcpserver 的覆盖测试都读这张表，
 // 新增工具时必须同时归组，否则该工具既无法被运维关闭，也不会出现在任何说明里。
@@ -47,7 +53,6 @@ var All = []Definition{
 	{Search, []string{"grep", "find"}},
 	{Monitor, []string{"host_status"}},
 	{Image, []string{"image_view"}},
-	{Memory, []string{"memory_remember", "memory_recall", "memory_list", "memory_update", "memory_forget", "memory_stats", "memory_sleep"}},
 	{Scripts, []string{"script_save", "script_list", "script_get", "script_delete", "script_run"}},
 }
 
@@ -87,7 +92,7 @@ func (d Disabled) HidesTool(name string) bool {
 }
 
 // Parse 解析逗号分隔的分组名。未知分组直接报错而不是静默忽略：拼错一个名字就意味着
-// 运维以为已经关闭的工具仍然暴露在 tools/list 里。
+// 运维以为已经关闭的工具仍然暴露在 tools/list 里。唯一例外是 Removed 里的已下线分组名。
 func Parse(spec string) (Disabled, error) {
 	return parseGroups(strings.SplitSeq(spec, ","))
 }
@@ -110,7 +115,8 @@ func names() []string {
 }
 
 // ParseList 解析分组名列表（令牌 / OAuth 同意页传入的 JSON 数组）。规则与 Parse 相同：
-// 未知分组名直接报错，避免静默忽略后以为已经关掉的工具仍暴露给该令牌。
+// 未知分组名直接报错，避免静默忽略后以为已经关掉的工具仍暴露给该令牌；Removed 里的
+// 已下线分组名同样按历史取值处理，直接丢弃而不是报错。
 func ParseList(groupNames []string) (Disabled, error) {
 	return parseGroups(slices.Values(groupNames))
 }
@@ -124,6 +130,9 @@ func parseGroups(groupNames iter.Seq[string]) (Disabled, error) {
 		}
 		group, ok := lookup(name)
 		if !ok {
+			if Removed[name] {
+				continue
+			}
 			return nil, fmt.Errorf("未知工具组 %q；可选值：%s", name, strings.Join(names(), "、"))
 		}
 		if disabled == nil {

@@ -219,39 +219,6 @@ F["find"] = {"input":{"host":"web-01","pattern":"**/*.conf","path":"/etc/nginx",
                            "truncated":False,"engine":"helper",
                            "warning":"远端未安装 fd，已通过临时 helper 遍历"})}
 
-m1 = "web-01 的 nginx 配置在 /etc/nginx，reload 用 systemctl reload nginx，不要用 restart（会断掉长连接）。"
-m2 = "web-01 与 web-02 前面有 LB，改配置要两台同时改，否则会出现 50% 请求失败。"
-m3 = "所有 prod 主机的 systemd 单元改动后必须 daemon-reload，否则重启会读到旧单元。"
-m4 = "web-01 的证书由 certbot 自动续期，cron 在每周日 03:15，续期后会自动 reload nginx。"
-m5 = "web-01 磁盘 /var 只有 20G，access.log 每天涨 1.5G，logrotate 保留 7 天。"
-F["memory_remember"] = {"input":{"host":"web-01","content":m1,"importance":0.8,"veracity":"tool"},
-                        "result": sc({"id":184,"bank":"web-01","deduped":False,"embedded":True})}
-recalls = [
- {"id":184,"bank":"web-01","host_id":1,"content":m1,"source":"mcp","importance":0.8,"veracity":"tool",
-  "score":0.91,"fts_score":0.74,"dense_score":0.88,"created_at":ago(2*MIN),"recall_count":6},
- {"id":151,"bank":"web-01","host_id":1,"content":m2,"source":"mcp","importance":0.75,"veracity":"stated",
-  "score":0.77,"fts_score":0.61,"dense_score":0.72,"created_at":ago(9*DAY),"recall_count":3},
- {"id":92,"bank":"global","host_id":None,"content":m3,"source":"mcp","importance":0.6,"veracity":"inferred",
-  "score":0.52,"fts_score":0.40,"dense_score":0.55,"created_at":ago(60*DAY),"recall_count":11},
-]
-F["memory_recall"] = {"input":{"host":"web-01","query":"nginx 配置改完怎么生效","limit":8},
-                      "result": sc({"results":recalls,"engine":"hybrid"})}
-F["memory_list"] = {"input":{"host":"web-01","limit":50,"offset":0}, "result": sc({"memories":[
- {"id":184,"content":m1,"source":"mcp","importance":0.8,"veracity":"tool","created_at":ago(2*MIN),"updated_at":ago(2*MIN),"recall_count":6},
- {"id":151,"content":m2,"source":"mcp","importance":0.75,"veracity":"stated","created_at":ago(9*DAY),"updated_at":ago(7*DAY),"recall_count":3},
- {"id":130,"content":m4,"source":"mcp","importance":0.6,"veracity":"tool","created_at":ago(63*DAY),"updated_at":ago(63*DAY),"recall_count":1},
- {"id":118,"content":m5,"source":"mcp","importance":0.55,"veracity":"tool","created_at":ago(33*DAY),"updated_at":ago(33*DAY),"recall_count":0},
-], "bank":"web-01"})}
-F["memory_update"] = {"input":{"id":184,"importance":0.9}, "result": sc({"id":184,"embedded":True})}
-F["memory_forget"] = {"input":{"id":118}, "result": sc({"deleted":True})}
-F["memory_stats"] = {"input":{}, "result": sc({"total":327,"banks":[
-  {"bank":"global","count":58,"embedded":58,"last_written":ago(3*HOUR)},
-  {"bank":"web-01","count":94,"embedded":91,"last_written":ago(11*MIN)},
-  {"bank":"web-02","count":76,"embedded":70,"last_written":ago(28*HOUR)},
-  {"bank":"db-main","count":81,"embedded":81,"last_written":ago(5*DAY)},
-  {"bank":"build-runner","count":18,"embedded":4,"last_written":None}]})}
-F["memory_sleep"] = {"input":{"host":"web-01"}, "result": sc({"deduped":7,"decayed":23,"pruned":4})}
-
 F["host_status"] = {"input":{"host":"web-01","fresh":True},
                     "result": sc({"host_id":1,"ts":ago(40),"cpu_pct":37.4,"mem_used_kb":6094848,"mem_total_kb":8126464,
                                   "load1":1.27,"disks":[
@@ -292,20 +259,13 @@ TITLES = {
     "file_transfer": "文件传输",
     "grep": "内容搜索",
     "find": "路径查找",
-    "memory_remember": "保存记忆",
-    "memory_recall": "召回记忆",
-    "memory_list": "记忆列表",
-    "memory_update": "更新记忆",
-    "memory_forget": "删除记忆",
-    "memory_stats": "记忆统计",
-    "memory_sleep": "记忆维护",
     "host_status": "资源指标",
     "image_view": "远程图片"
 }
 
 
 # 错误态要用该工具**真的会返回**的那句话，否则画廊里演示的是一个不可能出现的失败。
-# 取值都对照 internal/mcpserver/auth.go、jobs.go、memory.go 与 execx/runner.go 的原文。
+# 取值都对照 internal/mcpserver/auth.go、jobs.go、scripts.go 与 execx/runner.go 的原文。
 HOST_DENIED = "host not authorized: web-09"
 MANAGE_DENIED = "host management not authorized"
 ERRORS = {
@@ -333,13 +293,6 @@ ERRORS = {
     "file_transfer": HOST_DENIED,
     "grep": HOST_DENIED,
     "find": HOST_DENIED,
-    "memory_remember": HOST_DENIED,
-    "memory_recall": HOST_DENIED,
-    "memory_list": HOST_DENIED,
-    "memory_update": "memory 不存在: 184",
-    "memory_forget": "memory 不存在: 118",
-    "memory_stats": "unauthorized",
-    "memory_sleep": HOST_DENIED,
     "host_status": "暂无监控数据，可使用 fresh=true",
     "image_view": HOST_DENIED,
 }
@@ -362,6 +315,5 @@ for tool, data in F.items():
         json.dump(data, fh, ensure_ascii=False, indent=2)
 expected = ("hosts_list hosts_manage_list host_create host_update host_test host_reset_fingerprint host_delete "
             "exec session_env output_read exec_many job_start job_list job_status job_logs job_kill file_read "
-            "file_write file_edit file_list file_transfer grep find memory_remember memory_recall memory_list "
-            "memory_update memory_forget memory_stats memory_sleep host_status image_view").split()
+            "file_write file_edit file_list file_transfer grep find host_status image_view").split()
 print("written:", len(F), "missing:", sorted(set(expected) - set(F)))

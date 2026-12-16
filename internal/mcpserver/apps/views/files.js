@@ -48,7 +48,7 @@
 
   /* 纯说明性的次要文字。描边只留给真正能点的东西：翻页那一行里两个按钮常处于禁用态，
      旁边的「每页 N 行」若用 chip 画成带描边的小方块，整行里最像按钮的反而是点不动的那个。
-     形状与 memory.js 的 meta() 保持一致，同一句提示在两处卡片里读起来才是同一种东西。 */
+     形状保持一致，同一句提示在不同卡片里读起来才是同一种东西。 */
   function hint(text) {
     return h("span", {
       style: { "font-size": "11px", "color": "var(--faint)", "white-space": "nowrap" },

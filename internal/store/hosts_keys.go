@@ -131,9 +131,12 @@ func (s *Store) DeleteHost(ctx context.Context, id int64) error {
 	}
 	for _, query := range []string{
 		`DELETE FROM token_hosts WHERE host_id=?`,
+		`DELETE FROM destructive_grants WHERE host_id=?`,
+		`DELETE FROM destructive_approvals WHERE host_id=?`,
 		`DELETE FROM sessions WHERE host_id=?`,
 		`DELETE FROM jobs WHERE host_id=?`,
 		`DELETE FROM metrics WHERE host_id=?`,
+		// memories 表已不再被任何功能读写，但旧库里仍有历史行，删主机时一并清掉，避免留下孤儿。
 		`DELETE FROM memories WHERE host_id=?`,
 	} {
 		if _, err = tx.ExecContext(ctx, query, id); err != nil {

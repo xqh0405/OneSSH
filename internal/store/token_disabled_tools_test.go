@@ -17,20 +17,20 @@ func TestTokenDisabledToolsRoundTripAndNormalize(t *testing.T) {
 	t.Cleanup(func() { st.Close() })
 
 	token, err := st.CreateToken(ctx, TokenCreate{
-		Name: "agent", Hash: "hash-1", AllHosts: true, DisabledTools: []string{"memory", "files"},
+		Name: "agent", Hash: "hash-1", AllHosts: true, DisabledTools: []string{"files", "scripts"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// NormalizeList 按 All 顺序去重：files 在 memory 之前。
-	if strings.Join(token.DisabledTools, ",") != "files,memory" {
+	// NormalizeList 按 All 顺序去重：files 在 scripts 之前。
+	if strings.Join(token.DisabledTools, ",") != "files,scripts" {
 		t.Fatalf("created disabled_tools = %#v", token.DisabledTools)
 	}
 	found, _, err := st.FindToken(ctx, "hash-1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(found.DisabledTools, ",") != "files,memory" {
+	if strings.Join(found.DisabledTools, ",") != "files,scripts" {
 		t.Fatalf("find disabled_tools = %#v", found.DisabledTools)
 	}
 
@@ -143,7 +143,7 @@ func TestUpdateOAuthTokenPermissionsAcrossRefresh(t *testing.T) {
 			if err = st.CreateOAuthAuthorizationCode(ctx, OAuthAuthorizationCode{
 				CodeHash: "code", ClientID: client.ClientID, RedirectURI: redirectURI,
 				Resource: resource, CodeChallenge: "challenge", Scope: "mcp",
-				ManageHosts: true, DisabledTools: []string{"memory"}, HostIDs: hostIDs,
+				ManageHosts: true, DisabledTools: []string{"scripts"}, HostIDs: hostIDs,
 				CreatedAt: now, ExpiresAt: expiresAt,
 			}); err != nil {
 				t.Fatal(err)
@@ -178,7 +178,7 @@ func TestUpdateOAuthTokenPermissionsAcrossRefresh(t *testing.T) {
 				}
 				return token
 			}
-			current := assertPermissions("access-0", "memory", true, hostIDs)
+			current := assertPermissions("access-0", "scripts", true, hostIDs)
 
 			if rollback {
 				// 在 token 和主机关联已更新后注入失败，必须回滚整个事务。
@@ -189,9 +189,9 @@ func TestUpdateOAuthTokenPermissionsAcrossRefresh(t *testing.T) {
 				}
 			}
 			_, err = st.UpdateToken(ctx, current.ID, TokenUpdate{
-				Name: "restricted", DisabledTools: []string{"files", "memory"}, HostIDs: hostIDs[:1],
+				Name: "restricted", DisabledTools: []string{"files", "scripts"}, HostIDs: hostIDs[:1],
 			})
-			wantDisabled, wantManageHosts, wantHostIDs := "files,memory", false, hostIDs[:1]
+			wantDisabled, wantManageHosts, wantHostIDs := "files,scripts", false, hostIDs[:1]
 			if rollback {
 				if err == nil || !strings.Contains(err.Error(), "refresh permission update blocked") {
 					t.Fatalf("UpdateToken 应返回触发器错误，实际为 %v", err)
@@ -199,7 +199,7 @@ func TestUpdateOAuthTokenPermissionsAcrossRefresh(t *testing.T) {
 				if _, err = st.DB.ExecContext(ctx, `DROP TRIGGER fail_refresh_permissions`); err != nil {
 					t.Fatal(err)
 				}
-				wantDisabled, wantManageHosts, wantHostIDs = "memory", true, hostIDs
+				wantDisabled, wantManageHosts, wantHostIDs = "scripts", true, hostIDs
 			} else if err != nil {
 				t.Fatal(err)
 			}
@@ -220,5 +220,43 @@ func TestUpdateOAuthTokenPermissionsAcrossRefresh(t *testing.T) {
 				assertPermissions(accessHash, wantDisabled, wantManageHosts, wantHostIDs)
 			}
 		})
+	}
+}
+
+// 旧令牌的 disabled_tools 里可能还留着已经下线的 "memory"：读出来必须丢掉，
+// 既不能让控制台显示一个不存在的组，也不能让 MCP 侧因为「未知分组」把这枚令牌 fail-closed。
+func TestTokenDisabledToolsDropsRemovedGroupNames(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+
+	token, err := st.CreateToken(ctx, TokenCreate{Name: "legacy", Hash: "hash-legacy", AllHosts: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 绕过持久化校验，模拟升级前就存在的历史值。
+	if _, err = st.DB.ExecContext(ctx, `UPDATE tokens SET disabled_tools_json=? WHERE id=?`, `["memory","files"]`, token.ID); err != nil {
+		t.Fatal(err)
+	}
+	found, _, err := st.FindToken(ctx, "hash-legacy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(found.DisabledTools, ",") != "files" {
+		t.Fatalf("读出的 disabled_tools = %#v，已下线分组名应被丢弃", found.DisabledTools)
+	}
+	// 未知但未下线的值必须原样保留，交给 MCP 侧按解析失败 fail-closed 处理。
+	if _, err = st.DB.ExecContext(ctx, `UPDATE tokens SET disabled_tools_json=? WHERE id=?`, `["typo-group"]`, token.ID); err != nil {
+		t.Fatal(err)
+	}
+	found, _, err = st.FindToken(ctx, "hash-legacy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(found.DisabledTools, ",") != "typo-group" {
+		t.Fatalf("未知分组被误丢: %#v", found.DisabledTools)
 	}
 }

@@ -1,11 +1,14 @@
 import * as CheckboxPrimitive from '@radix-ui/react-checkbox'
 import * as PopoverPrimitive from '@radix-ui/react-popover'
 import { CaretDown, Check, MagnifyingGlass, Plus } from '@phosphor-icons/react'
-import { useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { cn } from '@/lib/cn'
 import { Badge } from './badge'
 
 export type MultiSelectOption<T extends string | number> = { value: T; label: string }
+
+/** callback ref 卸载时需要拿回同一个 handler 才能解绑，WeakMap 挂在模块级避免泄漏 */
+const listWheelHandlers = new WeakMap<HTMLDivElement, (event: WheelEvent) => void>()
 
 /** 触发器里最多平铺几个 chip，其余折成「+N」——多选不该把筛选栏撑高 */
 const MAX_VISIBLE_CHIPS = 2
@@ -61,6 +64,35 @@ export function MultiSelect<T extends string | number>({
 }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
+  const prevList = useRef<HTMLDivElement | null>(null)
+
+  // Popover 的滚动锁（react-remove-scroll）接管了 body 的滚动手势，列表虽然有自己的滚动条、
+  // 也能拖动，但滚轮的默认滚动不会作用到它身上（实测 wheel 到达、未被 preventDefault，
+  // scrollTop 却始终不动）。这里显式接管 wheel：按 deltaMode 换算成像素后直接改 scrollTop，
+  // 与拖滚动条走同一条路径，两种操作手感一致；preventDefault 是为了在原生滚动仍然生效的
+  // 浏览器上避免滚两次。
+  //
+  // 绑定必须用 callback ref 而不是 effect：列表在 Portal 里延迟挂载，open 变 true 的那一次
+  // effect 里 ref 还是 null，绑不上就再也不会重试。
+  const bindList = useCallback((el: HTMLDivElement | null) => {
+    const previous = prevList.current
+    if (previous) {
+      const handler = listWheelHandlers.get(previous)
+      if (handler) previous.removeEventListener('wheel', handler)
+      listWheelHandlers.delete(previous)
+      prevList.current = null
+    }
+    if (!el) return
+    const onWheel = (event: WheelEvent) => {
+      if (el.scrollHeight <= el.clientHeight) return
+      event.preventDefault()
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? el.clientHeight : 1
+      el.scrollTop += event.deltaY * unit
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    listWheelHandlers.set(el, onWheel)
+    prevList.current = el
+  }, [])
 
   const toggle = (v: T) => {
     if (!value.includes(v) && maxSelected != null && value.length >= maxSelected) return
@@ -166,7 +198,7 @@ export function MultiSelect<T extends string | number>({
               className="w-full bg-transparent text-[13px] text-text outline-none placeholder:text-faint"
             />
           </div>
-          <div className="flex-1 overflow-y-auto p-1">
+          <div ref={bindList} className="flex-1 overflow-y-auto overscroll-contain p-1">
             {visible.length === 0 && (
               <p className="px-3 py-2 text-[13px] text-muted">
                 {q ? `没有匹配「${q}」的选项` : emptyText}

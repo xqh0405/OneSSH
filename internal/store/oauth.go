@@ -468,7 +468,7 @@ func (s *Store) RevokeOAuthClient(ctx context.Context, clientID string) (int64, 
 		return 0, err
 	}
 	for _, id := range tokenIDs {
-		for _, query := range []string{`DELETE FROM token_hosts WHERE token_id=?`, `DELETE FROM tokens WHERE id=?`} {
+		for _, query := range []string{`DELETE FROM token_hosts WHERE token_id=?`, `DELETE FROM destructive_grants WHERE token_id=?`, `DELETE FROM destructive_approvals WHERE token_id=?`, `DELETE FROM tokens WHERE id=?`} {
 			if _, err = tx.ExecContext(ctx, query, id); err != nil {
 				return 0, err
 			}

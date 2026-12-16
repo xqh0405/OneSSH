@@ -50,7 +50,7 @@ font:11px/1.5 ui-monospace,Menlo,Consolas,monospace;color:var(--g-muted);white-s
 </main>
 <script>
 // 这个画廊扮演 MCP Apps 宿主：拼装与 Go 侧完全一致的卡片 HTML，放进沙箱 iframe，
-// 再用 postMessage 上的 JSON-RPC 走一遍真实的握手与推送流程，让 32 张卡片可以离线逐一验收。
+// 再用 postMessage 上的 JSON-RPC 走一遍真实的握手与推送流程，让 25 张卡片可以离线逐一验收。
 const TOOLS = [
   ["hosts_list","hosts","主机列表"],["hosts_manage_list","hosts","主机配置"],["host_create","hosts","新增主机"],
   ["host_update","hosts","更新主机"],["host_test","hosts","连通性测试"],["host_reset_fingerprint","hosts","重置指纹"],
@@ -59,8 +59,6 @@ const TOOLS = [
   ["job_start","jobs","后台任务"],["job_list","jobs","任务列表"],["job_status","jobs","任务状态"],["job_logs","jobs","任务日志"],["job_kill","jobs","终止任务"],
   ["file_read","files","文件内容"],["file_write","files","文件写入"],["file_edit","files","文件编辑"],["file_list","files","目录列表"],["file_transfer","files","文件传输"],
   ["grep","search","内容搜索"],["find","search","路径查找"],
-  ["memory_remember","memory","保存记忆"],["memory_recall","memory","召回记忆"],["memory_list","memory","记忆列表"],
-  ["memory_update","memory","更新记忆"],["memory_forget","memory","删除记忆"],["memory_stats","memory","记忆统计"],["memory_sleep","memory","记忆维护"],
   ["host_status","monitor","资源指标"],["image_view","image","远程图片"],
 ];
 // 宿主注入的标准 CSS 变量，用来验证卡片确实跟随宿主设计令牌而不是只认自己的兜底色。

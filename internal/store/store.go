@@ -28,6 +28,9 @@ var migration0004 string
 //go:embed migrations/0005_oauth_code_tombstone.sql
 var migration0005 string
 
+// 0006 建的是已经下线的记忆表。迁移是历史事实，不做改写：
+// 旧实例的 schema_migrations 里已有这条记录，新实例建出来的表也不再有任何代码读写。
+//
 //go:embed migrations/0006_memories.sql
 var migration0006 string
 
@@ -75,6 +78,12 @@ var migration0020 string
 
 //go:embed migrations/0021_admin_sessions.sql
 var migration0021 string
+
+//go:embed migrations/0022_destructive_grants.sql
+var migration0022 string
+
+//go:embed migrations/0023_destructive_approvals.sql
+var migration0023 string
 
 type Store struct {
 	DB      *sql.DB
@@ -197,6 +206,8 @@ func migrate(db *sql.DB) error {
 		{version: 19, sql: migration0019},
 		{version: 20, sql: migration0020},
 		{version: 21, sql: migration0021},
+		{version: 22, sql: migration0022},
+		{version: 23, sql: migration0023},
 	} {
 		if err := applyMigration(db, m); err != nil {
 			return fmt.Errorf("版本 %d: %w", m.version, err)

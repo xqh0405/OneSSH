@@ -91,29 +91,34 @@ func (s *Server) execMany(ctx context.Context, in ExecManyInput) ExecManyOutput 
 				out.Results[i] = item
 				return
 			}
-			run, err := s.startCommandRun(ctx, "exec_many", host, in.Command, "~", "")
+			hostCtx := ctx
+			if p, ok := FromContext(ctx); ok {
+				hostCtx = execx.WithGrantScope(ctx, p.Token.ID, host.ID)
+				hostCtx = execx.WithGrantTool(hostCtx, "exec_many")
+			}
+			run, err := s.startCommandRun(hostCtx, "exec_many", host, in.Command, "~", "")
 			if err != nil {
 				item.Error = err.Error()
 				out.Results[i] = item
 				return
 			}
 			item.RunID = run.ID
-			client, err := s.Pool.Get(ctx, name)
+			client, err := s.Pool.Get(hostCtx, name)
 			if err != nil {
 				item.Error = err.Error()
-				if finishErr := s.finishCommandRun(ctx, run, execx.Result{}, err); finishErr != nil {
+				if finishErr := s.finishCommandRun(hostCtx, run, execx.Result{}, err); finishErr != nil {
 					item.Error += "; 记录执行结果失败: " + finishErr.Error()
 				}
 				out.Results[i] = item
 				return
 			}
 			publisher := newCommandOutputPublisher(s, run)
-			res, err := s.Exec.Run(ctx, client, in.Command, "~", nil, execx.Options{
+			res, err := s.Exec.Run(hostCtx, client, in.Command, "~", nil, execx.Options{
 				Timeout: time.Duration(timeout) * time.Second, MaxLines: 200,
 				CaptureID: run.ID, OnOutput: publisher.Publish,
 			})
 			publisher.Finish()
-			if finishErr := s.finishCommandRun(ctx, run, res, err); finishErr != nil {
+			if finishErr := s.finishCommandRun(hostCtx, run, res, err); finishErr != nil {
 				if err == nil {
 					err = finishErr
 				} else {

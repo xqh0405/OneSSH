@@ -179,6 +179,12 @@ type CommandRunFilter struct {
 	Limit    int
 }
 
+// scanner 是 *sql.Row 与 *sql.Rows 的共同扫描面：store 包里的 scanXxx 助手只依赖这一层，
+// 便于在单行查询与多行查询之间复用同一段列绑定代码（见 scripts.go 的 scanScript）。
+type scanner interface {
+	Scan(...any) error
+}
+
 type Metric struct {
 	HostID, Ts            int64
 	CPUPct                sql.NullFloat64
@@ -187,24 +193,8 @@ type Metric struct {
 	DisksJSON             string
 }
 
-type Memory struct {
-	ID             int64          `json:"id"`
-	HostID         sql.NullInt64  `json:"-"`
-	Content        string         `json:"content"`
-	Source         string         `json:"source"`
-	Importance     float64        `json:"importance"`
-	Veracity       string         `json:"veracity"`
-	TokenID        sql.NullInt64  `json:"-"`
-	CreatedAt      int64          `json:"created_at"`
-	UpdatedAt      int64          `json:"updated_at"`
-	RecallCount    int64          `json:"recall_count"`
-	LastRecalled   sql.NullInt64  `json:"-"`
-	Embedding      []byte         `json:"-"`
-	EmbeddingModel sql.NullString `json:"-"`
-}
-
 // Script 是网关侧保存的运维脚本：按 name 唯一，内容由 MCP 的 script_run 通过 stdin 执行。
-// 正文与记忆一样明文存放，因此禁止在脚本里写不可轮换的明文密码。
+// 正文明文存放，因此禁止在脚本里写不可轮换的明文密码。
 type Script struct {
 	ID          int64  `json:"id"`
 	Name        string `json:"name"`
@@ -227,37 +217,6 @@ type ScriptSummary struct {
 	OwnerTokenID sql.NullInt64 `json:"-"`
 	CreatedAt    int64         `json:"created_at"`
 	UpdatedAt    int64         `json:"updated_at"`
-}
-
-type MemoryWithRank struct {
-	Memory
-	Rank float64
-}
-
-type MemoryVector struct {
-	ID        int64
-	Embedding []byte
-}
-
-type MemoryAdminRow struct {
-	ID           int64         `json:"id"`
-	HostID       *int64        `json:"host_id"`
-	HostName     *string       `json:"host_name"`
-	Content      string        `json:"content"`
-	Source       string        `json:"source"`
-	Importance   float64       `json:"importance"`
-	Veracity     string        `json:"veracity"`
-	CreatedAt    int64         `json:"created_at"`
-	UpdatedAt    int64         `json:"updated_at"`
-	RecallCount  int64         `json:"recall_count"`
-	LastRecalled sql.NullInt64 `json:"-"`
-}
-
-type MemoryBankStat struct {
-	HostID      sql.NullInt64 `json:"-"`
-	Count       int64         `json:"count"`
-	Embedded    int64         `json:"embedded"`
-	LastWritten sql.NullInt64 `json:"-"`
 }
 
 // KeyRotationStep 是轮换过程中的一步结果，API 返回与历史存档共用同一结构。

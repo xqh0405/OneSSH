@@ -73,7 +73,7 @@ func TestOAuthAuthorizationCodeFlowPreservesPermissionsAndAudience(t *testing.T)
 		t.Fatalf("授权信息状态码 %d: %s", infoResponse.Code, infoResponse.Body.String())
 	}
 
-	decisionBody := `{"query":` + quoted("?"+params.Encode()) + `,"decision":"approve","all_hosts":false,"manage_hosts":true,"host_ids":[` + fmtInt(host.ID) + `],"disabled_tools":["memory"]}`
+	decisionBody := `{"query":` + quoted("?"+params.Encode()) + `,"decision":"approve","all_hosts":false,"manage_hosts":true,"host_ids":[` + fmtInt(host.ID) + `],"disabled_tools":["scripts"]}`
 	decisionRequest := httptest.NewRequest(http.MethodPost, "/api/v1/oauth/authorization", strings.NewReader(decisionBody))
 	decisionResponse := httptest.NewRecorder()
 	server.AuthorizationDecision(decisionResponse, decisionRequest)
@@ -154,7 +154,7 @@ func TestOAuthAuthorizationCodeFlowPreservesPermissionsAndAudience(t *testing.T)
 	if stored.Source != "oauth" || !stored.ManageHosts || stored.AllHosts || len(hosts) != 1 || hosts[0].Name != "build" {
 		t.Fatalf("OAuth 权限未保留: token=%#v hosts=%#v", stored, hosts)
 	}
-	if len(stored.DisabledTools) != 1 || stored.DisabledTools[0] != "memory" {
+	if len(stored.DisabledTools) != 1 || stored.DisabledTools[0] != "scripts" {
 		t.Fatalf("OAuth 签发后 disabled_tools 未保留: %#v", stored.DisabledTools)
 	}
 	if _, _, err = st.FindTokenForResource(ctx, store.TokenHash(tokenBody.AccessToken), "http://localhost:8866/other"); err == nil {
@@ -188,7 +188,7 @@ func TestOAuthAuthorizationCodeFlowPreservesPermissionsAndAudience(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(refreshedStored.DisabledTools) != 1 || refreshedStored.DisabledTools[0] != "memory" {
+	if len(refreshedStored.DisabledTools) != 1 || refreshedStored.DisabledTools[0] != "scripts" {
 		t.Fatalf("OAuth 刷新后 disabled_tools 未保留: %#v", refreshedStored.DisabledTools)
 	}
 	replayRequest := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(refreshForm.Encode()))

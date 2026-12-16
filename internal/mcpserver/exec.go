@@ -86,6 +86,9 @@ func (s *Server) registerExec(runner *execx.Runner) {
 			return errorResult(err.Error()), ExecOutput{}, nil
 		}
 		p, _ := FromContext(ctx)
+		// 作用域带上令牌与主机，破坏性护栏据此查询限时放行条与生成审批单。
+		ctx = execx.WithGrantScope(ctx, p.Token.ID, h.ID)
+		ctx = execx.WithGrantTool(ctx, "exec")
 		label := in.Session
 		if label == "" {
 			label = "default"
@@ -166,11 +169,8 @@ func (s *Server) registerExec(runner *execx.Runner) {
 // exec / exec_many / script_run 的命令最终都交给 execx.Run，那里已经查过；
 // 但 job_start 的命令会被包进 `sh -c '...'` 再执行，Run 看到的是包装脚本，
 // 所以这里对原始命令再查一次。
-func (s *Server) guardCommand(_ context.Context, command string) error {
-	if s.allowDestructive {
-		return nil
-	}
-	return execx.CheckCommand(command)
+func (s *Server) guardCommand(ctx context.Context, command string) error {
+	return s.Exec.CheckCommand(ctx, command)
 }
 
 func (s *Server) sessionEnv(ctx context.Context, _ *mcp.CallToolRequest, in SessionEnvInput) (*mcp.CallToolResult, SessionEnvOutput, error) {
