@@ -218,6 +218,8 @@ func TestEndToEnd(t *testing.T) {
 	tokenA := request[tokenView](t, admin, http.MethodPost, base+"/api/v1/tokens", map[string]any{"name": "all", "all_hosts": true})
 	tokenB := request[tokenView](t, admin, http.MethodPost, base+"/api/v1/tokens", map[string]any{"name": "ssh1-only", "all_hosts": false, "host_ids": []int64{ssh1.ID}})
 	managerToken := request[tokenView](t, admin, http.MethodPost, base+"/api/v1/tokens", map[string]any{"name": "host-manager", "all_hosts": false, "manage_hosts": true, "host_ids": []int64{ssh1.ID}})
+	// host_test 属于执行面，需要主机在执行范围内；用一台全主机管理令牌覆盖「测试新主机」用例。
+	hostTesterToken := request[tokenView](t, admin, http.MethodPost, base+"/api/v1/tokens", map[string]any{"name": "host-tester", "all_hosts": true, "manage_hosts": true})
 	t.Run("api token can only stream-upload files", func(t *testing.T) {
 		// 大文件走 HTTP 上传：内容不进模型上下文，所以体量只受磁盘限制。
 		// 8MiB 刻意超过 MCP 的 4MiB stdin 上限，用来区分这两条通道。
@@ -393,6 +395,8 @@ func TestEndToEnd(t *testing.T) {
 	defer b.Close()
 	manager := connect(t, url, managerToken.Token)
 	defer manager.Close()
+	tester := connect(t, url, hostTesterToken.Token)
+	defer tester.Close()
 	t.Run("host management lifecycle and authorization isolation", func(t *testing.T) {
 		deniedList := call(t, b, "hosts_manage_list", map[string]any{})
 		if !deniedList.IsError || !strings.Contains(toolText(deniedList), "host management not authorized") {
@@ -421,7 +425,10 @@ func TestEndToEnd(t *testing.T) {
 		if !managerExec.IsError || !strings.Contains(toolText(managerExec), "host not authorized") {
 			t.Fatalf("管理权限扩张了新主机执行范围: %s", toolText(managerExec))
 		}
-		tested := decoded[execResult](t, call(t, manager, "host_test", map[string]any{"host": created.Name}))
+		if deniedTest := call(t, manager, "host_test", map[string]any{"host": created.Name}); !deniedTest.IsError || !strings.Contains(toolText(deniedTest), "host not authorized") {
+			t.Fatalf("管理令牌不应能测试执行范围外的主机: %s", toolText(deniedTest))
+		}
+		tested := decoded[execResult](t, call(t, tester, "host_test", map[string]any{"host": created.Name}))
 		if tested.ExitCode != 0 {
 			t.Fatalf("新主管理测试失败: %+v", tested)
 		}
@@ -442,7 +449,7 @@ func TestEndToEnd(t *testing.T) {
 		if updated.Name != "managed-renamed" {
 			t.Fatalf("主机改名失败: %+v", updated)
 		}
-		decoded[execResult](t, call(t, manager, "host_test", map[string]any{"host": updated.Name}))
+		decoded[execResult](t, call(t, tester, "host_test", map[string]any{"host": updated.Name}))
 		if call(t, manager, "host_reset_fingerprint", map[string]any{"host": updated.Name}).IsError {
 			t.Fatal("重置指纹失败")
 		}
@@ -452,7 +459,7 @@ func TestEndToEnd(t *testing.T) {
 				t.Fatalf("重置后指纹仍存在: %q", *host.HostKeyFP)
 			}
 		}
-		decoded[execResult](t, call(t, manager, "host_test", map[string]any{"host": updated.Name}))
+		decoded[execResult](t, call(t, tester, "host_test", map[string]any{"host": updated.Name}))
 
 		restrictedToken := request[tokenView](t, admin, http.MethodPost, base+"/api/v1/tokens", map[string]any{
 			"name": "managed-only", "all_hosts": false, "host_ids": []int64{updated.ID},
@@ -495,16 +502,17 @@ func TestEndToEnd(t *testing.T) {
 		}
 	})
 	t.Run("exec timeout terminates remote command", func(t *testing.T) {
-		const marker = "/tmp/onessh-timeout-test"
+		// 每次用全新的文件路径，不必先清理旧文件；同时避免触发破坏性命令护栏。
+		marker := fmt.Sprintf("/tmp/onessh-timeout-test-%d", time.Now().UnixNano())
 		timedOut := decoded[execResult](t, call(t, a, "exec", map[string]any{
-			"host": "ssh1", "command": "rm -f " + marker + "; sleep 2; touch " + marker, "timeout_s": 1,
+			"host": "ssh1", "command": "sleep 2; touch " + marker, "timeout_s": 1,
 		}))
 		if !timedOut.Timeout {
 			t.Fatalf("exec 未按时超时: %+v", timedOut)
 		}
 		time.Sleep(2500 * time.Millisecond)
 		probe := decoded[execResult](t, call(t, a, "exec", map[string]any{
-			"host": "ssh1", "command": "test ! -e " + marker + " || { rm -f " + marker + "; exit 1; }",
+			"host": "ssh1", "command": "test ! -e " + marker,
 		}))
 		if probe.ExitCode != 0 {
 			t.Fatalf("超时后远端命令仍继续执行: %+v", probe)

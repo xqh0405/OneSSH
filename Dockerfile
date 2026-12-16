@@ -5,7 +5,7 @@ RUN if [ -f package.json ]; then npm ci; fi
 COPY web/ ./
 RUN if [ -f package.json ]; then npm run build; else mkdir -p dist && printf '<!doctype html><title>OneSSH</title>' > dist/index.html; fi
 
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine AS build
 WORKDIR /src
 ARG TARGETOS
 ARG TARGETARCH
