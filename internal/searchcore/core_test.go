@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -56,6 +57,9 @@ func TestGrepMatchesContextAndProtectsTraversal(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(outside, filepath.Join(root, "linked.go")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("Windows 环境无法创建符号链接，跳过符号链接边界用例: %v", err)
+		}
 		t.Fatal(err)
 	}
 
@@ -94,6 +98,9 @@ func TestFindUsesDoubleStarIgnoresSymlinksAndLimits(t *testing.T) {
 	writeSearchFixture(t, root, "nested/pkg/other_test.go", []byte("package pkg\n"))
 	writeSearchFixture(t, root, "vendor/ignored_test.go", []byte("package vendor\n"))
 	if err := os.Symlink(filepath.Join(root, "pkg"), filepath.Join(root, "linked")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("Windows 环境无法创建符号链接，跳过符号链接边界用例: %v", err)
+		}
 		t.Fatal(err)
 	}
 
