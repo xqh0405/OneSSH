@@ -17,6 +17,7 @@ import (
 	neturl "net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"testing"
 
@@ -35,6 +36,10 @@ import (
 // 不依赖 docker、外部 sshd 或网络。
 func startSFTPTestServer(t *testing.T, user, password, root string) (string, int) {
 	t.Helper()
+	// pkg/sftp 服务端把协议路径直接映射到本机文件系统，Windows 上会按盘符解析，无法模拟 POSIX 远端。
+	if runtime.GOOS == "windows" {
+		t.Skip("本地 SFTP 服务端在 Windows 上按盘符路径解析，无法模拟 POSIX 远端")
+	}
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
